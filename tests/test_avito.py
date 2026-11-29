@@ -53,6 +53,20 @@ def test_to_listing_accepts_short_description_snippet():
     assert item is not None and item.snippet == "Торг уместен"
 
 
+def test_to_listing_drops_lazy_photo_placeholder():
+    """Заглушку ленивой загрузки Telegram по ссылке не скачивает — фото не отдаём совсем."""
+    stock = "https://www.avito.ru/static/buyer-pages-mfe/assets/d32eed07192acbb3.svg"
+    real = ("https://40.img.avito.st/image/1/1.CnemxLaApp7oblyVvvReQ5RkpJoUc6KeFBTHmhSfrWQZZ6KE6G5"
+            "clRA.WMnmfBF8RKPu69SrGWDWPungXRQJyYCM4U1EWYIepiE")
+    assert _item(image=stock).image is None
+    assert _item(image=stock + "?v=2").image is None
+    assert _item(image="https://www.avito.st/static/blank.svg").image is None
+    assert _item(image="https://example.com/logo.svg").image is None
+    assert _item(image="").image is None
+    assert _item(image=None).image is None
+    assert _item(image=real).image == real
+
+
 
 def test_block_detection_catches_known_signals_but_not_normal_layout():
     assert all(_blocked("", "", signal) for signal in BLOCK_MARKS)

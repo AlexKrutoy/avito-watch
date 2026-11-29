@@ -33,6 +33,10 @@ CARDS_TIMEOUT = 10_000  # сколько ждать карточки: без о�
 # 28.11.2026 — со второй-третьей попытки, а без повторов поиск вставал на час паузы впустую
 BLOCK_TRIES = 3
 BLOCK_PAUSE = (2.5, 4.0)  # пауза между перезагрузками, с
+# Пока картинка не догрузилась, Авито подставляет в src заглушку — свой SVG из /static/. Telegram такое
+# фото по ссылке не скачивает («failed to get HTTP URL content»), карточка уходит без фото и с ошибкой в
+# логе (29.11.2026, 4 карточки из 6 в выдаче). Заглушку не отдаём вовсе: настоящие фото — на *.img.avito.st
+STOCK_PHOTO = re.compile(r"^https?://[^/]*avito\.(?:ru|st)/static/|\.svg(?:[?#]|$)", re.IGNORECASE)
 
 # Карточки выдачи → поля. Селекторов по несколько: вёрстка Авито меняется
 _EXTRACT = """
@@ -82,6 +86,14 @@ cards => cards.map(card => {
 """
 
 
+def _photo(url) -> str | None:
+    """Ссылка на настоящее фото объявления. Заглушку ленивой загрузки Telegram скачать не сможет."""
+    url = url if isinstance(url, str) else ""
+    if not url.startswith("http") or STOCK_PHOTO.search(url):
+        return None
+    return url
+
+
 def _to_listing(raw: dict) -> Listing | None:
     if not raw.get("id") or not raw.get("url") or not raw.get("title"):
         return None
@@ -95,7 +107,7 @@ def _to_listing(raw: dict) -> Listing | None:
     return Listing(
         id=str(raw["id"]), title=str(raw["title"])[:200], url=str(raw["url"]).split("?")[0],
         price=parsed_price,
-        image=raw.get("image"), place=raw.get("place"), date=raw.get("date"),
+        image=_photo(raw.get("image")), place=raw.get("place"), date=raw.get("date"),
         snippet=" ".join((raw.get("snippet") or "").split()) or None, reserved=bool(raw.get("reserved")),
         seller=(raw.get("seller") or "")[:100] or None, seller_id=(raw.get("sellerId") or "")[:64] or None,
     )
