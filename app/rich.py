@@ -37,38 +37,47 @@ NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 PHOTO_LIMIT = 5 * 1024 * 1024  # больше в уведомление и не нужно
 PHOTO_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/131.0.0.0 Safari/537.36")
-PHOTO_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF8", b"BM", b"II*\x00", b"MM\x00*")
+PHOTO_ACCEPT = "image/jpeg,image/png,image/webp"  # что Telegram умеет разбирать; avif он не берёт
+PHOTO_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")
 
 
-def _is_photo(data: bytes, kind: str) -> bool:
+def _is_photo(data: bytes) -> bool:
     """Картинка ли это — по началу файла, а не по слову сайта: заглушка-свг тоже зовётся image/svg+xml."""
     if data.startswith(PHOTO_MAGIC):
         return True
-    if data[:4] == b"RIFF":  # webp; RIFF бывает и звуком
-        return len(data) >= 12 and data[8:12] == b"WEBP"
-    return data[4:8] == b"ftyp" and kind.startswith("image/")  # avif/heic
+    return data[:4] == b"RIFF" and len(data) >= 12 and data[8:12] == b"WEBP"
 
 
 async def photo_bytes(url: str) -> bytes | None:
-    """Скачать фото по ссылке своими руками. None — не отдалось, не картинка или слишком много."""
+    """Скачать фото по ссылке своими руками. None — не отдалось, не картинка или больше лимита."""
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
-            async with session.get(url, headers={"User-Agent": PHOTO_UA, "Accept": "image/*,*/*"}) as response:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async with session.get(url, headers={"User-Agent": PHOTO_UA, "Accept": PHOTO_ACCEPT}) as response:
                 if response.status != 200:
                     log.info("фото не отдалось (%s): код %s", url[:100], response.status)
                     return None
                 kind = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                data = await response.content.read(PHOTO_LIMIT + 1)
+                if not kind.startswith("image/"):
+                    log.info("по ссылке не картинка (%s, %s) — не беру", kind or "тип неизвестен", url[:100])
+                    return None
+                if int(response.headers.get("Content-Length") or 0) > PHOTO_LIMIT:
+                    log.info("фото больше %s байт (%s) — не беру", PHOTO_LIMIT, url[:100])
+                    return None
+                # Именно потоком: read(N) отдаёт сколько успело пришло, обрезанный jpeg Telegram отвергает
+                # («IMAGE_PROCESS_FAILED»), а это выглядит как отказ Авито, хотя виновата наша недокачка.
+                data = bytearray()
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    data += chunk
+                    if len(data) > PHOTO_LIMIT:
+                        log.info("фото больше %s байт (%s) — не беру", PHOTO_LIMIT, url[:100])
+                        return None
     except (aiohttp.ClientError, asyncio.TimeoutError) as e:
         log.info("фото не скачалось (%s): %s", url[:100], e)
         return None
-    if len(data) > PHOTO_LIMIT:
-        log.info("фото больше %s байт (%s) — не беру", PHOTO_LIMIT, url[:100])
-        return None
-    if not kind.startswith("image/") or not _is_photo(data, kind):
+    if not _is_photo(bytes(data)):
         log.info("по ссылке не картинка (%s, %s) — не беру", kind or "тип неизвестен", url[:100])
         return None
-    return data
+    return bytes(data)
 
 
 # Эффекты сообщений (только в личке): 🔥 — находка дешевле медианы, 🎉 — начал следить, доступ вернулся

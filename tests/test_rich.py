@@ -129,11 +129,76 @@ def test_send_drops_the_photo_when_the_link_is_not_a_photo(monkeypatch):
 
 
 def test_only_real_images_are_photo():
-    assert rich._is_photo(b"\xff\xd8\xff\xe0" + b"x" * 20, "image/jpeg")
-    assert rich._is_photo(b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp")
-    assert not rich._is_photo(b"RIFF\x00\x00\x00\x00WAVEfmt ", "audio/wav")  # RIFF бывает и звуком
-    assert not rich._is_photo(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "image/svg+xml")
-    assert not rich._is_photo(b"", "image/jpeg")
+    assert rich._is_photo(b"\xff\xd8\xff\xe0" + b"x" * 20)  # jpeg — то, что шлёт Авито
+    assert rich._is_photo(b"\x89PNG\r\n\x1a\n" + b"x" * 20)
+    assert rich._is_photo(b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"x" * 20)
+    assert not rich._is_photo(b"RIFF\x00\x00\x00\x00WAVEfmt ")  # RIFF бывает и звуком
+    assert not rich._is_photo(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>")  # заглушка Авито
+    assert not rich._is_photo(b"\x00\x00\x00\x20ftypavif" + b"x" * 20)  # avif Telegram не берёт
+    assert not rich._is_photo(b"")
+    assert not rich._is_photo(b"GIF89a" + b"x" * 20)  # gif уходит не фото, а документом
+
+
+class FakeContent:
+    def __init__(self, chunks: list[bytes]):
+        self.chunks = chunks
+
+    async def iter_chunked(self, size: int):
+        for chunk in self.chunks:
+            yield chunk
+
+
+class FakeResponse:
+    def __init__(self, chunks: list[bytes], *, status: int = 200, headers: dict | None = None):
+        self.content = FakeContent(chunks)
+        self.status = status
+        self.headers = headers if headers is not None else {"Content-Type": "image/jpeg"}
+        self.sent_headers: dict = {}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+def fake_session(monkeypatch, response: FakeResponse):
+    class FakeSession:
+        def __init__(self, *a, **kw):
+            self.response = response
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def get(self, url: str, headers: dict | None = None):
+            response.sent_headers = headers or {}
+            return response
+
+    monkeypatch.setattr(rich.aiohttp, "ClientSession", FakeSession)
+    return response
+
+
+def test_photo_is_read_whole_not_one_chunk(monkeypatch):
+    """aiohttp-овский read(N) отдаёт сколько успело: обрезанный jpeg Telegram отвергает, значит читаем потоком."""
+    response = fake_session(monkeypatch, FakeResponse([b"\xff\xd8\xff" + b"a" * 100, b"b" * 100, b"c" * 100]))
+    data = asyncio.run(rich.photo_bytes("https://90.img.avito.st/image/1/1.abc"))
+    assert data is not None and len(data) == 303  # все куски, а не только первый
+    assert response.sent_headers["Accept"] == rich.PHOTO_ACCEPT  # не «image/*»: avif нам не нужен
+
+
+def test_photo_download_refuses_what_telegram_cannot_take(monkeypatch):
+    fake_session(monkeypatch, FakeResponse([b"<html>"], headers={"Content-Type": "text/html"}))
+    assert asyncio.run(rich.photo_bytes("https://www.avito.ru/x")) is None
+    fake_session(monkeypatch, FakeResponse([b"\xff\xd8\xff" + b"a" * 50], headers={
+        "Content-Type": "image/jpeg", "Content-Length": str(rich.PHOTO_LIMIT + 1)}))
+    assert asyncio.run(rich.photo_bytes("https://www.avito.ru/x")) is None
+    fake_session(monkeypatch, FakeResponse([b"\xff\xd8\xff" + b"a" * (rich.PHOTO_LIMIT + 10)]))
+    assert asyncio.run(rich.photo_bytes("https://www.avito.ru/x")) is None
+    fake_session(monkeypatch, FakeResponse([b"<svg/>"], status=404))
+    assert asyncio.run(rich.photo_bytes("https://www.avito.ru/x")) is None
 
 
 def incoming() -> Message:
