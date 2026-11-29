@@ -128,6 +128,28 @@ async def _empty(page: Page) -> bool:
     return _is_empty(body)
 
 
+async def _wait_cards(page: Page) -> None:
+    """Дождаться карточек в выдаче; пустая выдача — не повод ждать, а пустая вёрстка — повод перезагрузить.
+
+    Изредка Авито отдаёт блок выдачи без единой карточки, без счётчика и без признаков блокировки
+    (29.11.2026: одна загрузка из десяти, на перезагрузке та же ссылка приходит обычной выдачей).
+    Повторяем, как при блокировке, — иначе поиск зря записывает себе «Не проверилось».
+    """
+    for attempt in range(BLOCK_TRIES):
+        try:
+            await page.wait_for_selector(CARD, timeout=CARDS_TIMEOUT)
+            return
+        except PlaywrightTimeout:
+            pass
+        if await _empty(page) or attempt + 1 >= BLOCK_TRIES:
+            return
+        await asyncio.sleep(random.uniform(*BLOCK_PAUSE))
+        try:
+            await page.reload(wait_until="domcontentloaded", timeout=60_000)
+        except PlaywrightTimeout:
+            return
+
+
 async def _open(page: Page, url: str, ready: str) -> None:
     """Открыть страницу Авито и классифицировать блокировку, удаление и смену DOM.
 
@@ -176,6 +198,7 @@ class Avito:
                 # Пустую выдачу Авито может показать и без блока выдачи — это не поломка
                 if not await _empty(page):
                     raise
+            await _wait_cards(page)
             raw = await page.eval_on_selector_all(CARD, _EXTRACT)
             heading, count = await page.evaluate(
                 f"""() => [document.querySelector('h1')?.textContent?.trim() || document.title,
