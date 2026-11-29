@@ -214,20 +214,35 @@ def wb_url(raw: str) -> str | None:
 
 
 def priced_url(url: str, lo: int | None, hi: int | None) -> str:
-    """Что открывать боту: у выдачи WB с потолком цены — ссылку с фильтром цены самого WB (priceU, в копейках).
-    Без него первая страница — 100 новинок из сотен товаров, и давно висящий товар по нужной цене бот не увидит
-    никогда (29.10: из 458 модулей памяти он видел 100, а до 3000 ₽ их 87). С фильтром WB отдаёт только товары по цене
-    поиска — обычно все на одной странице. Фильтр цены, поставленный на WB руками, не трогаем; Авито и товар WB —
-    как есть."""
-    parts = _parts(url, WB_HOSTS)
-    if hi is None or parts is None or _WB_ITEM.match(parts.path.rstrip("/")):
+    """Что открывать боту: у выдачи с границами цены — ссылку с фильтром цены самого сайта.
+
+    WB — priceU в копейках: без него первая страница — 100 новинок из сотен товаров, и давно висящий товар по
+    нужной цене бот не увидит никогда (29.10: из 458 модулей памяти он видел 100, а до 3000 ₽ их 87). Авито —
+    свои pmin/pmax в рублях (29.11.2026: без фильтра 5 449 объявлений и 50 самых новых карточек, среди которых
+    ничего по нужной цене; с pmin=100000&pmax=110000 — 2 504 и все 50 карточек в диапазоне; одиночные pmin и
+    pmax работают так же). Фильтр цены, поставленный руками, не трогаем; без границ цены и у товара WB — как есть.
+    """
+    if lo is None and hi is None:
         return url
-    query = parse_qsl(parts.query, keep_blank_values=True)
-    if any(k == "priceU" for k, _ in query):
-        return url
-    # Рубль запаса с каждой стороны: цену WB бот округляет до рублей, а точный диапазон — его собственный фильтр
-    query.append(("priceU", f"{max((lo or 0) - 1, 0) * 100};{(hi + 1) * 100}"))
-    return urlunsplit(parts._replace(query=urlencode(query)))
+    if (parts := _parts(url, WB_HOSTS)) is not None and not _WB_ITEM.match(parts.path.rstrip("/")):
+        if hi is None:
+            return url  # без потолка — новинки, как раньше: у WB фильтр цены требует обе границы
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        if any(k == "priceU" for k, _ in query):
+            return url
+        # Рубль запаса с каждой стороны: цену WB бот округляет до рублей, а точный диапазон — его собственный фильтр
+        query.append(("priceU", f"{max((lo or 0) - 1, 0) * 100};{(hi + 1) * 100}"))
+        return urlunsplit(parts._replace(query=urlencode(query)))
+    if (parts := _parts(url, AVITO_HOSTS)) is not None and not _ITEM_PATH.search(parts.path.rstrip("/")):
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        if any(k in ("pmin", "pmax") for k, _ in query):
+            return url
+        if lo is not None:
+            query.append(("pmin", str(lo)))
+        if hi is not None:
+            query.append(("pmax", str(hi)))
+        return urlunsplit(parts._replace(query=urlencode(query)))
+    return url
 
 
 def search_url(raw: str) -> str | None:

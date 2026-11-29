@@ -190,7 +190,7 @@ class Monitor:
 
         # Медиана — по живым объявлениям: без скрытых продавцов и перекупов с ценами-приманками.
         # Диапазон цены поиска не в счёт: внутри него медиана сместилась бы к его границам. Поэтому выдачи,
-        # которую ценой поиска ограничил сам сайт (WB), медианы нет
+        # которую ценой поиска ограничил сам сайт (WB — priceU, Авито — pmin/pmax), медианы нет
         median = None if url != watch["url"] else median_price(
             [i.price for i in listings if i.price and not hidden.intersection(seller_keys(i)) and not bait(i)])
         known = await self.db.known(watch["id"])

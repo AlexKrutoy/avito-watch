@@ -191,7 +191,19 @@ def test_wb_price_cap_goes_into_the_site_filter():
     own = f"{WB}/catalog/0/search.aspx?search=ddr4&priceU=100000%3B200000"
     assert priced_url(own, None, 3000) == own  # фильтр, поставленный на WB руками, не трогаем
     assert priced_url(f"{WB}/catalog/1222039104/detail.aspx", None, 3000) == f"{WB}/catalog/1222039104/detail.aspx"
-    assert priced_url("https://www.avito.ru/x?s=104", None, 3000) == "https://www.avito.ru/x?s=104"
+    assert priced_url("https://www.avito.ru/x?s=104", None, None) == "https://www.avito.ru/x?s=104"  # без границ цены
+
+
+def test_avito_price_bounds_go_into_the_site_filter():
+    # 29.11.2026: без фильтра Авито отдаёт 50 самых новых карточек из тысяч — по нужной цене среди них ничего
+    url = "https://www.avito.ru/sankt-peterburg/noutbuki?q=macbook&s=104"
+    assert priced_url(url, 100000, 110000) == f"{url}&pmin=100000&pmax=110000"
+    assert priced_url(url, None, 20000) == f"{url}&pmax=20000"  # потолок без низа — тоже фильтр Авито
+    assert priced_url(url, 150000, None) == f"{url}&pmin=150000"  # низ без потолка: отсекает дешёвый шум
+    own = f"{url}&pmin=50000&pmax=60000"
+    assert priced_url(own, 100000, 110000) == own  # фильтр, поставленный руками, не трогаем
+    item = "https://www.avito.ru/sankt-peterburg/noutbuki/apple_macbook_8443119997"
+    assert priced_url(item, None, 20000) == item  # объявление, а не выдача
 
 
 def test_wb_product_url_is_a_watch_by_article():
