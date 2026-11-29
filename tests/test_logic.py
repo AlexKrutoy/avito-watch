@@ -49,9 +49,9 @@ def test_street_address_needs_a_house_number():
     assert street_address("400 м · Ул. Тверская, 46 · Пушкинская") == "Ул. Тверская, 46"
     assert street_address("2,5 км · Ул. Арбат · Смоленская") is None  # без дома — не продавец
     assert street_address("Проспект Мира, до 5 мин.") is None
+    assert street_address("Смоленская, 5 мин.") is None
+    assert street_address("ул. Ленина, д. 10") == "ул. Ленина, д. 10"
     assert street_address(None) is None
-
-
 def test_seller_keys_profile_first_then_address():
     shop = Listing("1", "iPhone 17", "u", place="Проспект Мира · Пр-т Мира, 72")
     assert seller_keys(shop) == ["a:пр-т мира, 72"] and seller_label(shop) == "Пр-т Мира, 72"

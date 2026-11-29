@@ -403,15 +403,18 @@ def price_text(lo: int | None, hi: int | None) -> str:
     return f"от {rub(lo)}" if lo else f"до {rub(hi)}" if hi else ""
 
 
-_DISTANCE = re.compile(r"^\d+([,.]\d+)?\s*(км|м)\b")
+_DISTANCE = re.compile(r"^\d+([,.]\d+)?\s*(км|м)\b", re.IGNORECASE)
+_HOUSE_NUMBER = re.compile(r"(?:,\s*(?:д\.?|дом)\s*\d+[\w/-]*|,\s*\d+[\w/-]*)\s*$", re.IGNORECASE)
+_WALK_TIME = re.compile(r"\b\d+\s*(?:мин(?:ут(?:а|ы)?)?\.?|ч(?:ас(?:а|ов)?)?\.?)\s*$", re.IGNORECASE)
 
 
 def street_address(place: str | None) -> str | None:
-    """«Улица, дом» из места объявления: «Проспект Мира · Пр-т Мира, 72» → «Пр-т Мира, 72».
-    Метро, район и расстояние продавца не выдают — по ним ничего не скрываем."""
+    """Дом из места объявления; метро, расстояние и время пешком адресом не считаются."""
     for part in (place or "").split(" · "):
         part = part.strip()
-        if not _DISTANCE.match(part) and re.search(r"[^\W\d_].*,\s*\d", part):
+        if _DISTANCE.match(part) or _WALK_TIME.search(part):
+            continue
+        if re.search(r"[^\W\d_]", part, re.UNICODE) and _HOUSE_NUMBER.search(part):
             return part
     return None
 
