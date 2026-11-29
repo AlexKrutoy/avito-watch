@@ -5,14 +5,22 @@ API — 403 (проверено 22.10.2026). Браузер проходит е�
 """
 from __future__ import annotations
 
+import asyncio
+import random
 import re
 
 from app.browser import Blocked, BrowserContext, LayoutChanged, NotFound, Page, PlaywrightTimeout
 from app.logic import Listing
 
-BLOCK_MARK = "Доступ ограничен"
+BLOCK_MARKS = (
+    "доступ ограничен", "проблема с ip", "проверка безопасности", "подозрительная активность",
+    "слишком много запросов", "подтвердите, что вы не робот", "captcha",
+)
 GONE_MARK = "Такой страницы не существует"
 NOTHING_MARK = "ничего не найдено"
+# Пустую выдачу Авито показывает блоком выдачи без карточек и без счётчика, а вместо объявлений —
+# подборкой «Похожие объявления рядом и в других городах» (28.11.2026, запрос без совпадений)
+EMPTY_MARKS = (NOTHING_MARK, "похожие объявления рядом")
 # Только сама выдача: под ней Авито добавляет «Вас может заинтересовать» — объявления из других городов,
 # по другим ценам, запчасти (22.10.2026, «macbook pro 2017» до 20 000 ₽: своих 5, чужих 18)
 SERP = '[data-marker="catalog-serp"]'
@@ -20,6 +28,11 @@ CARD = f'{SERP} [data-marker="item"]'
 COUNT = '[data-marker="page-title/count"]'
 ITEM_TITLE = '[data-marker="item-view/title-info"]'
 ITEM_DESCRIPTION = '[data-marker="item-view/item-description"], [itemprop="description"]'
+CARDS_TIMEOUT = 10_000  # сколько ждать карточки: без ожидания медленная выдача выглядит пустой
+# Блокировку «проблема с IP» Авито выдаёт на тот же адрес и снимает сам после перезагрузки страницы:
+# 28.11.2026 — со второй-третьей попытки, а без повторов поиск вставал на час паузы впустую
+BLOCK_TRIES = 3
+BLOCK_PAUSE = (2.5, 4.0)  # пауза между перезагрузками, с
 
 # Карточки выдачи → поля. Селекторов по несколько: вёрстка Авито меняется
 _EXTRACT = """
@@ -88,20 +101,60 @@ def _to_listing(raw: dict) -> Listing | None:
     )
 
 
-async def _open(page: Page, url: str, ready: str) -> None:
-    """Открыть страницу Авито и дождаться селектора ready; блокировку и «нет такой страницы» — исключениями."""
-    resp = await page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-    if resp is not None and resp.status == 404:
-        raise NotFound(GONE_MARK)
+async def _page_text(page: Page) -> tuple[str, str, str]:
+    """Собрать признаки страницы для классификации без чувствительных данных."""
+    title = " ".join((await page.title()).split()).casefold()
+    url = (page.url or "").casefold()
     try:
-        # Проверка безопасности сама перезагружает страницу на нужную — просто ждём
-        await page.wait_for_selector(ready, timeout=30_000)
-    except PlaywrightTimeout:
-        title = await page.title()
-        if BLOCK_MARK in title:
-            raise Blocked(title) from None
-        if GONE_MARK in await page.inner_text("body"):
+        body = " ".join((await page.inner_text("body")).split()).casefold()
+    except Exception:
+        body = ""
+    return title, url, body
+
+
+def _blocked(title: str, url: str, body: str) -> bool:
+    return any(mark in title or mark in body for mark in BLOCK_MARKS) or any(
+        mark in url for mark in ("/blocked", "/captcha", "firewall", "challenge")
+    )
+
+
+def _is_empty(body: str) -> bool:
+    """Выдача открылась, а объявлений в ней нет — так Авито показывает запрос без совпадений."""
+    return any(mark in body.casefold() for mark in EMPTY_MARKS)
+
+
+async def _empty(page: Page) -> bool:
+    _, _, body = await _page_text(page)
+    return _is_empty(body)
+
+
+async def _open(page: Page, url: str, ready: str) -> None:
+    """Открыть страницу Авито и классифицировать блокировку, удаление и смену DOM.
+
+    Блокировку перепроверяем перезагрузкой: «проблема с IP» и «проверка безопасности» держатся
+    не всегда — после перезагрузки та же страница открывается сама (проверено 28.11.2026).
+    """
+    for attempt in range(BLOCK_TRIES):
+        resp = await (page.goto(url, wait_until="domcontentloaded", timeout=60_000) if not attempt
+                      else page.reload(wait_until="domcontentloaded", timeout=60_000))
+        status = resp.status if resp is not None else None
+        if status == 404:
+            raise NotFound(GONE_MARK)
+        try:
+            await page.wait_for_selector(ready, timeout=30_000)
+            return
+        except PlaywrightTimeout:
+            pass
+        title, current_url, body = await _page_text(page)
+        if _blocked(title, current_url, body) or status in (403, 429, 439):
+            if attempt + 1 < BLOCK_TRIES:
+                await asyncio.sleep(random.uniform(*BLOCK_PAUSE))
+                continue
+            raise Blocked(f"HTTP {status}" if status else (title or current_url)) from None
+        if GONE_MARK.casefold() in body:
             raise NotFound(GONE_MARK) from None
+        if _is_empty(body):
+            raise LayoutChanged("пустая выдача без селектора") from None
         raise LayoutChanged(f"на странице нет {ready}, заголовок «{title}»") from None
 
 
@@ -121,13 +174,15 @@ class Avito:
                 await _open(page, url, SERP)
             except LayoutChanged:
                 # Пустую выдачу Авито может показать и без блока выдачи — это не поломка
-                if NOTHING_MARK not in (await page.inner_text("body")).lower():
+                if not await _empty(page):
                     raise
             raw = await page.eval_on_selector_all(CARD, _EXTRACT)
             heading, count = await page.evaluate(
                 f"""() => [document.querySelector('h1')?.textContent?.trim() || document.title,
                            document.querySelector('{COUNT}')?.textContent || '']""")
-            if not raw and NOTHING_MARK not in (await page.inner_text("body")).lower():
+            # Ни карточек (даже после перезагрузок), ни признаков пустой выдачи — вёрстка поменялась
+            # либо страница пришла пустой оболочкой: это «Не проверилось», а не «объявлений нет»
+            if not raw and not await _empty(page):
                 raise LayoutChanged("в выдаче нет карточек объявлений")
         finally:
             await page.close()
