@@ -340,6 +340,10 @@ def needs_page(keywords: list[str], item: Listing) -> bool:
     или нужное слово нашлось в начале, а слов с минусом нет: их надо искать по всему тексту."""
     if not keywords or item.whole_description or item.descr is not None:
         return False
+    # Exclusions already visible on the card cannot be undone by a longer description.
+    exclusions = [k for k in keywords if k.startswith("-")]
+    if any(check_keywords([k[1:]], item.title, item.snippet) for k in exclusions):
+        return False
     return any(k.startswith("-") for k in keywords) or check_keywords(keywords, item.title, item.snippet) is None
 
 
