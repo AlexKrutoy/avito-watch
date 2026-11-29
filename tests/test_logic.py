@@ -81,6 +81,9 @@ def test_parse_price_understands_how_people_write_it():
     assert parse_price("10000-20000р") == (10000, 20000)
     assert parse_price("от 15000руб") == (15000, None)
     assert parse_price("до 20 тысяч рублей") == (None, 20000)
+    assert parse_price("до 1.5 млн") == (None, 1500000)
+    assert parse_price("1.5-2 млн") == (1500000, 2000000)
+    assert parse_price("от 15к 25к") == (15000, 25000)
     assert parse_price("20 т.р.") == (None, 20000)
 
 

@@ -356,25 +356,40 @@ def in_price(price: int | None, lo: int | None, hi: int | None) -> bool:
 
 # Число с тысячами через пробел («10 000») или дробное («1,5»), перед ним «от»/«до», после — «к», «тыс», «т»
 # и валюта («р», «руб», «₽»). Сразу за числом не должно быть цифры: иначе «20000р» откатилось бы до «2000»
-_PRICE = re.compile(r"(?:\b(от|до))?\s*(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(тыс\w*|тр|т|к|k)?"
-                    r"\s*(?:руб\w*|р\b\.?|₽)?(?![\dа-яёa-z])")
+_PRICE = re.compile(r"(?:\b(от|до))?\s*(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(млн\w*|тыс\w*|тр|т|к|k)?"
+                    r"\s*(?:руб\w*|р\b\.?|₽)?(?![\dа-яёa-z])", re.IGNORECASE)
+
+
+def _price_multiplier(value: float, marker: str | None) -> float:
+    marker = (marker or "").casefold()
+    if marker.startswith("млн"):
+        return value * 1_000_000
+    if marker in {"тыс", "тр", "т", "к", "k"} or marker.startswith("тыс"):
+        return value * 1_000
+    return value
 
 
 def parse_price(text: str) -> tuple[int | None, int | None]:
     """«10 000 – 20 000», «от 15к», «до 20 тыс», «10-20к» → (от, до); None — без этой границы.
     Одно число без «от» и «до» — потолок."""
-    parts = [(word, float(num.replace(" ", "").replace("\u00a0", "").replace(",", ".")), bool(mult))
+    parts = [(word, float(num.replace(" ", "").replace("\u00a0", "").replace(",", ".")), mult)
              for word, num, mult in _PRICE.findall(text.lower())]
     if not parts:
         return None, None
-    last, thousands = parts[-1][1], parts[-1][2]
-    # «10-20к», «от 10 до 20 тыс»: тысячи относятся и к первому числу (но «от 500 до 2к» — это 500)
-    values = [(word, round(n * 1000) if mult or (thousands and n <= last) else round(n)) for word, n, mult in parts]
+    last_marker = parts[-1][2]
+    values = [(word, round(_price_multiplier(n, mult) if mult else (
+        _price_multiplier(n, last_marker) if last_marker and last_marker.casefold().startswith("млн")
+        else n * 1000 if last_marker and n < 100 else n)))
+              for word, n, mult in parts]
     lo = next((v for word, v in values if word == "от"), None)
     hi = next((v for word, v in values if word == "до"), None)
     bare = [v for word, v in values if not word]
     if lo is None and hi is None:
         lo, hi = (min(bare[:2]), max(bare[:2])) if len(bare) > 1 else (None, bare[0])
+    elif lo is not None and hi is None and bare:
+        hi = bare[0]
+    elif hi is not None and lo is None and bare:
+        lo = bare[0]
     lo, hi = lo or None, hi or None
     if lo and hi and lo > hi:
         lo, hi = hi, lo
