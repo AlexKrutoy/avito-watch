@@ -32,14 +32,22 @@ cards => cards.map(card => {
   const date = pick('[data-marker="item-date"]');
   const place = pick('[data-marker="item-location"]', '[class*="geo-root"]', '[class*="geo-address"]');
   // Самый крупный вариант фото из srcset: currentSrc — миниатюра карточки
-  const sizes = img ? (img.getAttribute('srcset') || '').split(',').map(s => s.trim().split(' ')[0]).filter(Boolean) : [];
-  const src = sizes.length ? sizes[sizes.length - 1] : (img ? (img.currentSrc || img.src || '') : '');
+  const sizes = img ? (img.getAttribute('srcset') || '').split(',').map(s => {
+    const parts = s.trim().split(/\\s+/);
+    const width = Number((parts[1] || '').replace(/w$/, '')) || 0;
+    return {url: parts[0], width};
+  }).filter(x => x.url).sort((a, b) => a.width - b.width) : [];
+  const src = sizes.length ? sizes[sizes.length - 1].url : (img ? (img.currentSrc || img.src || '') : '');
   // Продавец: ссылка на профиль /brands/<id> с именем; у части карточек блока продавца нет вовсе
-  const seller = pick('a[href*="/brands/"]');
+  const seller = pick('a[href*="/brands/"]', 'a[href*="/user/"]', '[data-marker^="seller-"] a');
   // Начало описания: у абзаца нет маркера, а классы — хэши, поэтому это самый длинный абзац
   // вне названия, цены, места, даты и продавца
+  const href = seller ? (seller.getAttribute('href') || '') : '';
+  const sellerId = href.match(/[/]brands[/]([^/?#]+)/)?.[1] || href.match(/[/]user[/]([^/?#]+)/)?.[1] ||
+    href.match(/[?&]sellerId=([^&#]+)/)?.[1] || null;
   const own = '[data-marker="item-title"], [data-marker="item-price"], [data-marker="item-location"], ' +
-    '[data-marker="item-date"], a[href*="/brands/"], [data-marker^="seller-"]';
+    '[data-marker="item-date"], a[href*="/brands/"], a[href*="/user/"], [data-marker^="seller-"], ' +
+    '[data-marker*="delivery"], [data-marker*="installment"], [data-marker*="params"]';
   const snippet = [...card.querySelectorAll('p')].filter(p => !p.closest(own)).map(text)
     .sort((a, b) => b.length - a.length)[0] || '';
   return {
@@ -52,10 +60,10 @@ cards => cards.map(card => {
     date: date ? text(date) : null,
     // Расстояние с улицей и метро — разные строки: «2,5 км · Ул. Арбат · Смоленская»
     place: place ? text(place).split('\\n').map(s => s.trim()).filter(Boolean).join(' · ') : null,
-    snippet: snippet.length >= 40 ? snippet : null,
+    snippet: snippet.length ? snippet : null,
     reserved: [...card.querySelectorAll('[class*="Badge"]')].some(el => text(el).includes('Забронировано')),
     seller: seller ? text(seller.querySelector('p') || seller) : null,
-    sellerId: seller ? (seller.getAttribute('href') || '').split('?')[0].split('/').filter(Boolean).pop() || null : null,
+    sellerId: sellerId,
   };
 })
 """
@@ -65,9 +73,15 @@ def _to_listing(raw: dict) -> Listing | None:
     if not raw.get("id") or not raw.get("url") or not raw.get("title"):
         return None
     price = raw.get("price")
+    try:
+        parsed_price = int(price) if price is not None else None
+    except (TypeError, ValueError):
+        parsed_price = None
+    if parsed_price is not None and parsed_price <= 0:
+        parsed_price = None
     return Listing(
-        id=raw["id"], title=raw["title"][:200], url=raw["url"].split("?")[0],
-        price=int(price) if price and price.isdigit() else None,
+        id=str(raw["id"]), title=str(raw["title"])[:200], url=str(raw["url"]).split("?")[0],
+        price=parsed_price,
         image=raw.get("image"), place=raw.get("place"), date=raw.get("date"),
         snippet=" ".join((raw.get("snippet") or "").split()) or None, reserved=bool(raw.get("reserved")),
         seller=(raw.get("seller") or "")[:100] or None, seller_id=(raw.get("sellerId") or "")[:64] or None,
@@ -117,7 +131,8 @@ class Avito:
                 raise LayoutChanged("в выдаче нет карточек объявлений")
         finally:
             await page.close()
-        listings = [x for x in map(_to_listing, raw) if x]
+        listings = [item for item in map(_to_listing, raw) if item]
+        listings = list({item.id: item for item in reversed(listings)}.values())
         if raw and not listings:
             raise LayoutChanged("карточки есть, а ссылок и названий в них нет")
         digits = re.sub(r"\D", "", count)
