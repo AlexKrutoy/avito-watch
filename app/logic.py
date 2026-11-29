@@ -351,7 +351,7 @@ def in_price(price: int | None, lo: int | None, hi: int | None) -> bool:
     """В диапазоне цены поиска. Диапазона нет — подходит любая; есть — объявление без цены не подходит."""
     if lo is None and hi is None:
         return True
-    return price is not None and (lo is None or price >= lo) and (hi is None or price <= hi)
+    return price is not None and price > 0 and (lo is None or price >= lo) and (hi is None or price <= hi)
 
 
 # Число с тысячами через пробел («10 000») или дробное («1,5»), перед ним «от»/«до», после — «к», «тыс», «т»

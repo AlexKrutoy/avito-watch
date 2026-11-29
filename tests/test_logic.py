@@ -143,6 +143,7 @@ def test_needs_page_only_when_the_card_is_not_enough():
     assert not needs_page(["работает"], cut)  # нужное слово уже в начале, минусов нет
     assert needs_page(["работает", "-на запчасти"], cut)  # минус надо искать по всему тексту
     assert not needs_page(["торг", "-на запчасти"], Listing("5", "MacBook на запчасти", "u"))
+    assert in_price(0, None, 20000) is False
     assert not needs_page(["торг"], Listing("3", "MacBook", "u", descr=""))  # уже открывали
     assert needs_page(["торг"], Listing("4", "MacBook", "u"))  # начала описания в карточке нет
 
