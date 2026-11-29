@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from html import escape, unescape
 from typing import Any, Sequence, Union
 
+import aiohttp
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
@@ -30,6 +31,45 @@ log = logging.getLogger(__name__)
 HTML_LIMIT = 4096    # обычное сообщение
 CAPTION_LIMIT = 1024  # подпись к фото
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
+# Фото: Telegram по ссылке качает сам со своих серверов, но берёт не всякую чужую картинку — часть ссылок Авито
+# отбивает «failed to get HTTP URL content». Тогда качаем сами и шлём теми же байтами.
+PHOTO_LIMIT = 5 * 1024 * 1024  # больше в уведомление и не нужно
+PHOTO_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36")
+PHOTO_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF8", b"BM", b"II*\x00", b"MM\x00*")
+
+
+def _is_photo(data: bytes, kind: str) -> bool:
+    """Картинка ли это — по началу файла, а не по слову сайта: заглушка-свг тоже зовётся image/svg+xml."""
+    if data.startswith(PHOTO_MAGIC):
+        return True
+    if data[:4] == b"RIFF":  # webp; RIFF бывает и звуком
+        return len(data) >= 12 and data[8:12] == b"WEBP"
+    return data[4:8] == b"ftyp" and kind.startswith("image/")  # avif/heic
+
+
+async def photo_bytes(url: str) -> bytes | None:
+    """Скачать фото по ссылке своими руками. None — не отдалось, не картинка или слишком много."""
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+            async with session.get(url, headers={"User-Agent": PHOTO_UA, "Accept": "image/*,*/*"}) as response:
+                if response.status != 200:
+                    log.info("фото не отдалось (%s): код %s", url[:100], response.status)
+                    return None
+                kind = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                data = await response.content.read(PHOTO_LIMIT + 1)
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        log.info("фото не скачалось (%s): %s", url[:100], e)
+        return None
+    if len(data) > PHOTO_LIMIT:
+        log.info("фото больше %s байт (%s) — не беру", PHOTO_LIMIT, url[:100])
+        return None
+    if not kind.startswith("image/") or not _is_photo(data, kind):
+        log.info("по ссылке не картинка (%s, %s) — не беру", kind or "тип неизвестен", url[:100])
+        return None
+    return data
+
 
 # Эффекты сообщений (только в личке): 🔥 — находка дешевле медианы, 🎉 — начал следить, доступ вернулся
 FIRE = "5104841245755180586"
@@ -411,6 +451,10 @@ class Card:
     def without_photo(self) -> "Card":
         return Card(*(x for x in self.blocks if not isinstance(x, Photo)))
 
+    def with_photo(self, data: bytes) -> "Card":
+        """Тот же порядок блоков, но фото — байтами: по ссылке Telegram берёт не всякую картинку."""
+        return Card(*(Photo(data) if isinstance(x, Photo) else x for x in self.blocks))
+
     def rich(self, *, links: bool = True) -> InputRichMessage:
         """links=False — не превращать в ссылки адреса и телефоны из чужого текста (ответ ИИ)."""
         blocks = [r for r in (x.rich() for x in self.blocks) if r]
@@ -451,7 +495,13 @@ async def send(bot: Bot, chat_id: int, card: Card, *, silent: bool = False, effe
         if "chat not found" in str(e).lower():  # дело не в разметке — обычным HTML тоже не дойдёт
             raise
         if isinstance(card.photo, str) and card.photo.startswith("http"):
-            # Фото по ссылке Telegram скачивает сам — сайт мог его не отдать. Без фото, но так же красиво
+            # Фото по ссылке Telegram качает сам — сайт мог его не отдать. Качаем своими руками: у нашего
+            # адреса те же ссылки отдаются, а без фото карточка теряет половину смысла
+            data = await photo_bytes(card.photo)
+            if data:
+                log.warning("rich-сообщение с фото по ссылке не принято (%s) — скачал фото сам, шлю с ним", e)
+                return await send(bot, chat_id, card.with_photo(data), silent=silent, effect=effect, menu=menu,
+                                  links=links)
             log.warning("rich-сообщение с фото по ссылке не принято (%s) — шлю без фото", e)
             return await send(bot, chat_id, card.without_photo(), silent=silent, effect=effect, menu=menu, links=links)
         log.warning("rich-сообщение не принято (%s) — шлю обычным HTML", e)

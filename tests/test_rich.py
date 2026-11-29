@@ -64,10 +64,17 @@ class FakeBot:
     def __init__(self, reject: str | None = None):
         self.reject = reject
         self.calls = []
+        self.kinds: list[str | None] = []  # чем было фото в каждой попытке rich: ссылкой, байтами или никак
 
     async def send_rich_message(self, chat_id, rich_message, **kw):
         self.calls.append(("rich", kw.get("message_effect_id")))
-        if self.reject and (self.reject != "effect" or kw.get("message_effect_id")):
+        photo = next((blk.photo for blk in rich_message.blocks if blk.type == "photo"), None)
+        self.kinds.append(type(photo.media).__name__ if photo else None)
+        if self.reject == "photo_url" and photo is not None and isinstance(photo.media, str):
+            raise TelegramBadRequest(SendRichMessage(chat_id=chat_id, rich_message=rich_message),
+                                     "Bad Request: failed to get HTTP URL content")
+        if self.reject and self.reject != "photo_url" \
+                and (self.reject != "effect" or kw.get("message_effect_id")):
             raise TelegramBadRequest(SendRichMessage(chat_id=chat_id, rich_message=rich_message),
                                      "Bad Request: EFFECT_ID_INVALID" if self.reject == "effect" else "Bad Request: x")
         return "rich"
@@ -90,6 +97,43 @@ def test_send_falls_back_to_html_and_drops_a_dead_effect():
     assert asyncio.run(rich.send(bot, 1, card)) == "photo"  # rich не принят — фото с подписью
     long = Card(Photo(b"jpeg"), Para("х" * 2000))
     assert asyncio.run(rich.send(FakeBot(reject="all"), 1, long)) == "text"  # подпись не влезла бы — текстом
+
+
+def test_send_downloads_the_photo_when_telegram_will_not_take_the_link(monkeypatch):
+    """Авито отдаёт часть картинок так, что Telegram по ссылке их не берёт: качаем сами и шлём байтами."""
+    card = Card(Photo("https://90.img.avito.st/image/1/1.abc"), Para("Привет"))
+    asked: list[str] = []
+
+    async def fake_photo_bytes(url: str) -> bytes:
+        asked.append(url)
+        return b"\xff\xd8\xff\xe0jpeg"
+
+    monkeypatch.setattr(rich, "photo_bytes", fake_photo_bytes)
+    bot = FakeBot(reject="photo_url")
+    assert asyncio.run(rich.send(bot, 1, card)) == "rich"
+    assert asked == ["https://90.img.avito.st/image/1/1.abc"]  # скачали ту самую ссылку, один раз
+    assert bot.kinds == ["str", "BufferedInputFile"]  # сперва ссылкой, потом своими байтами
+
+
+def test_send_drops_the_photo_when_the_link_is_not_a_photo(monkeypatch):
+    """По ссылке не картинка (заглушка Авито) — карточка уходит без фото, но целиком."""
+    card = Card(Photo("https://www.avito.ru/static/logo.svg"), Para("Привет"))
+
+    async def not_a_photo(url: str) -> None:
+        return None
+
+    monkeypatch.setattr(rich, "photo_bytes", not_a_photo)
+    bot = FakeBot(reject="photo_url")
+    assert asyncio.run(rich.send(bot, 1, card)) == "rich"
+    assert bot.kinds == ["str", None]
+
+
+def test_only_real_images_are_photo():
+    assert rich._is_photo(b"\xff\xd8\xff\xe0" + b"x" * 20, "image/jpeg")
+    assert rich._is_photo(b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp")
+    assert not rich._is_photo(b"RIFF\x00\x00\x00\x00WAVEfmt ", "audio/wav")  # RIFF бывает и звуком
+    assert not rich._is_photo(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "image/svg+xml")
+    assert not rich._is_photo(b"", "image/jpeg")
 
 
 def incoming() -> Message:
