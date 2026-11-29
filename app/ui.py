@@ -486,9 +486,12 @@ def note_card(change: Change, label: str, watch_id: int, photo: bytes | str | No
         head, price = f"🆕 {item.title}", [b(rub(item.price))]
     else:
         before = price_chain(change)[-PRICE_STEPS:]
-        drop = round((before[0] - item.price) * 100 / before[0])
+        base = change.old_price if change.old_price and change.old_price > 0 else (before[-1] if before else None)
+        drop = round((base - item.price) * 100 / base) if base and item.price is not None else None
         head = f"📉 {item.title}"
-        price = [*(x for p in before for x in (s(rub(p)), " → ")), b(rub(item.price)), f" (−{drop}%)"]
+        price = [*(x for p in before for x in (s(rub(p)), " → ")), b(rub(item.price))]
+        if drop is not None and drop > 0:
+            price.append(f" (−{drop}%)")
     deal = deal_percent(change)
     seller = seller_name(item)
     text = item.descr or item.snippet

@@ -62,7 +62,7 @@ def test_cheaper_note_shows_history_deal_and_buttons(ai_on):
     card = ui.note_card(Change("cheaper", item, 23000, history=(25000, 23000, 20000), median=26000), "iphone", 3,
                         can_hide=True)
     text = card.text()
-    assert "📉 iPhone 15" in text and "💰 25 000 ₽ → 23 000 ₽ → 20 000 ₽ (−20%)" in text
+    assert "📉 iPhone 15" in text and "💰 25 000 ₽ → 23 000 ₽ → 20 000 ₽ (−13%)" in text
     assert "💡 На 23% дешевле медианы по поиску (26 000 ₽)" in text
     rows = [[btn.text for btn in blk.buttons] for blk in card.rich().blocks if blk.type == "buttons"]
     assert rows == [["🔗 Открыть объявление", "🤖 Спросить ИИ"], ["🙈 Скрыть продавца", "⚙️ Настройки"]]

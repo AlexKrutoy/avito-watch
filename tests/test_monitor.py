@@ -220,7 +220,7 @@ def test_cheaper_shows_price_history_and_good_price(tmp_path):
     assert effects[0] == rich.PARTY and effects[-1] == rich.FIRE  # начал следить — 🎉, находка — 🔥
     assert sent[0].startswith("👀 Слежу") and "Медиана: " in sent[0]
     last = sent[-1]
-    assert "25 000 ₽ → 23 000 ₽ → 20 000 ₽ (−20%)" in last
+    assert "25 000 ₽ → 23 000 ₽ → 20 000 ₽ (−13%)" in last
     assert "💡 На" in last and "дешевле медианы по поиску" in last
 
 
