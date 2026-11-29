@@ -81,7 +81,7 @@ def test_item_for_ai_carries_card_and_search_and_keeps_read_description(tmp_path
                        snippet="Продаю, всё работает...", seller="Иван")
         await db.save(watch_id, "macbook", 1, [card], 1.0, 2.0, median=95000)
         await db.set_description(watch_id, "a", "Продаю, всё работает, батарея 89%")
-        await db.save(watch_id, "macbook", 1, [replace(card, seller=None)], 3.0, 4.0, median=95000)
+        await db.save(watch_id, "macbook", 1, [replace(card, seller=None, snippet=None)], 3.0, 4.0, median=95000)
         rows = await db.item(watch_id, "a", 1), await db.item(watch_id, "a", 2)
         await db.close()
         return rows

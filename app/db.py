@@ -192,11 +192,11 @@ class Db:
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT (watch_id, item_id) DO UPDATE SET
                    title = excluded.title, price = excluded.price, url = excluded.url,
-                   snippet = excluded.snippet, place = excluded.place,
+                   snippet = coalesce(excluded.snippet, items.snippet), place = coalesce(excluded.place, items.place),
                    descr = coalesce(excluded.descr, items.descr),
                    seller = coalesce(excluded.seller, items.seller),
                    seller_keys = coalesce(excluded.seller_keys, items.seller_keys),
-                   seller_label = excluded.seller_label, info = excluded.info, last_seen = datetime('now')""",
+                   seller_label = coalesce(excluded.seller_label, items.seller_label), info = coalesce(excluded.info, items.info), last_seen = datetime('now')""",
             [(watch_id, i.id, i.title, i.price, i.url, i.snippet, i.place, i.descr, i.seller,
               "\n".join(seller_keys(i)) or None, seller_label(i), i.info) for i in listings if i.id not in skip])
         await self.conn.executemany(
