@@ -1,9 +1,12 @@
 import asyncio
+import logging
 import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
 import pytest
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import SendMessage
 
 pytest.importorskip("patchright")  # монитор тянет браузер (patchright); без пакета — пропуск
 
@@ -20,6 +23,8 @@ CUT = "Продаю ноутбук в хорошем состоянии, всё 
 class FakeBot:
     """Что монитор отправил: текст карточек, тихие, эффекты, фото и правки карточек."""
 
+    send_error: Exception | None = None  # поставить — и отправка падает: проверяем, как монитор это переживёт
+
     def __init__(self):
         self.sent = []
         self.silent = []
@@ -31,6 +36,8 @@ class FakeBot:
 @pytest.fixture(autouse=True)
 def fake_rich(monkeypatch):
     async def send(bot, chat_id, card, *, silent=False, effect=None, menu=None, links=True):
+        if getattr(bot, "send_error", None):
+            raise bot.send_error
         card.rich()  # карточка должна проходить проверку Bot API
         bot.sent.append(card.text())
         bot.effects.append(effect)
@@ -46,6 +53,23 @@ def fake_rich(monkeypatch):
     monkeypatch.setattr(rich, "edit", edit)
 
 
+def test_delivery_failure_does_not_break_successful_check(tmp_path):
+    async def run():
+        db = await Db.open(str(tmp_path / "delivery.sqlite"))
+        bot = FakeBot()
+        bot.send_error = RuntimeError("network reset")
+        monitor = Monitor(bot, db)
+        watch_id, _ = await db.add_watch(1, "https://www.avito.ru/x?s=104")
+        site = FakeSite({}, [item("a")])
+        await monitor._handle(site, await db.watch(watch_id, 1), "phones", 1, [item("a")])
+        watch = await db.watch(watch_id, 1)
+        await db.close()
+        return watch
+
+    watch = asyncio.run(run())
+    assert watch["checked_at"] is not None
+    assert watch["fails"] == 0
+    assert watch["last_error"] is None
 class FakeAI:
     """ИИ без Claude: вердикт по названию объявления или ошибка."""
 
@@ -98,6 +122,11 @@ def fake_sites(monkeypatch, avito, wb=None):
         yield {"avito": avito, "wb": wb or FakeWB({})}
 
     monkeypatch.setattr("app.monitor.sites.open_sites", open_sites)
+
+
+def bad_request(message: str) -> TelegramBadRequest:
+    """Ошибка Telegram как её присылает aiogram: метод + текст, который читает монитор."""
+    return TelegramBadRequest(SendMessage(chat_id=1, text="проба"), message)
 
 
 def item(n, price=20000, snippet=CUT):
@@ -583,3 +612,73 @@ def test_wb_has_no_resellers_and_no_description_pages(tmp_path):
     assert len(notes) == 3 and all("⚠️" not in n for n in notes)  # три от одного продавца — не перекуп
     assert opened == []  # страниц товаров не открывали
     assert "Товаров: 1" in sent[0]
+
+
+def test_missing_chat_is_a_log_line_not_a_traceback(tmp_path, caplog):
+    """Админ из ADMIN_IDS ещё не нажал /start: писать ему некуда — но и ронять проверку нечем."""
+    async def run():
+        db = await Db.open(str(tmp_path / "chat.sqlite"))
+        bot = FakeBot()
+        bot.send_error = bad_request("Bad Request: chat not found")
+        monitor = Monitor(bot, db)
+        watch_id, _ = await db.add_watch(1, "https://www.avito.ru/x?s=104")
+        await monitor._handle(FakeSite({}), await db.watch(watch_id, 1), "phones", 1, [item("a")])
+        watch = await db.watch(watch_id, 1)
+        await db.close()
+        return watch
+
+    with caplog.at_level(logging.DEBUG):
+        watch = asyncio.run(run())
+    records = [r for r in caplog.records if "не ушло" in r.getMessage()]
+    assert records and all(r.levelno == logging.INFO and r.exc_info is None for r in records)
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]  # traceback в лог не попал
+    assert watch["fails"] == 0 and watch["checked_at"] is not None
+
+
+@pytest.mark.parametrize("error", [
+    bad_request("Bad Request: message is too long"),
+    RuntimeError("network reset"),
+])
+def test_real_delivery_error_goes_to_the_log_with_a_traceback(tmp_path, caplog, error):
+    """Остальные сбои доставки — то, что нужно чинить: в логе traceback, а проверка всё равно состоялась."""
+    async def run():
+        db = await Db.open(str(tmp_path / "boom.sqlite"))
+        bot = FakeBot()
+        bot.send_error = error
+        monitor = Monitor(bot, db)
+        watch_id, _ = await db.add_watch(1, "https://www.avito.ru/x?s=104")
+        await monitor._handle(FakeSite({}), await db.watch(watch_id, 1), "phones", 1, [item("a")])
+        watch = await db.watch(watch_id, 1)
+        await db.close()
+        return watch
+
+    with caplog.at_level(logging.DEBUG):
+        watch = asyncio.run(run())
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR and "не ушло" in r.getMessage()]
+    assert errors and all(r.exc_info for r in errors)
+    assert watch["fails"] == 0 and watch["checked_at"] is not None
+
+
+def test_failed_card_edit_does_not_break_the_manual_check(tmp_path, monkeypatch, caplog):
+    """Карточку могли удалить, пока шла проверка: итог не показался — проверку это не отменяет."""
+    async def broken_edit(*args, **kwargs):
+        raise bad_request("Bad Request: message to edit not found")
+
+    async def run():
+        db = await Db.open(str(tmp_path / "edit.sqlite"))
+        bot = FakeBot()
+        monitor = Monitor(bot, db)
+        watch_id, _ = await db.add_watch(1, "https://www.avito.ru/x?s=104")
+        monitor.reports[watch_id] = (1, 77)
+        banner = await monitor._handle(FakeSite({}), await db.watch(watch_id, 1), "phones", 1, [item("a")])
+        monkeypatch.setattr(rich, "edit", broken_edit)
+        await monitor._report(watch_id, banner)
+        watch = await db.watch(watch_id, 1)
+        await db.close()
+        return banner, watch
+
+    with caplog.at_level(logging.DEBUG):
+        banner, watch = asyncio.run(run())
+    assert banner.startswith("👀 Готово") and watch["fails"] == 0
+    assert [r for r in caplog.records if r.levelno == logging.WARNING and "не показался" in r.getMessage()]
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
