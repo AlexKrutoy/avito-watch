@@ -5,9 +5,9 @@ from app.config import settings
 
 @pytest.fixture(autouse=True)
 def no_real_ai(monkeypatch):
-    """Тесты не зовут настоящего Claude: на сервере ключ в окружении есть, и монитор без подмены ИИ
-    отправлял бы объявления из тестов в Anthropic."""
-    monkeypatch.setattr(settings, "claude_token", "")
+    """Тесты не зовут настоящий ИИ: на сервере ключ в окружении есть, и монитор без подмены ИИ
+    отправлял бы объявления из тестов в шлюз ИИ."""
+    monkeypatch.setattr(settings, "ai_key", "")
 
 
 @pytest.fixture(autouse=True)

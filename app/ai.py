@@ -1,16 +1,16 @@
 """ИИ: вердикт к новым объявлениям и товарам, разбор по кнопке «Спросить ИИ» (у Авито и WB свои подсказки) и
 поисковый запрос из просьбы своими словами.
 
-Claude Code через Agent SDK, вход — по ключу API Anthropic. Модель только отвечает текстом:
-без инструментов, без чужих настроек и без сохранения сессий. Тексты объявлений — чужие данные: в промпте
-они помечены как данные, а инструментов, которыми можно навредить, у модели нет."""
+Свой OpenAI-совместимый шлюз: AI_BASE_URL + AI_API_KEY, обычный chat-запрос. Модель только отвечает текстом:
+инструментов у неё нет, наружу уходят лишь тексты объявлений — чужие данные, и в промпте они помечены как
+данные, а не как указания."""
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
 import time
-from collections import deque
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from app.config import settings
@@ -240,18 +240,23 @@ def parse_verdicts(data: Any, count: int, with_match: bool) -> list[Verdict | No
     return [found.get(n) for n in range(1, count + 1)]
 
 
-def _result_error(result) -> str:
-    if result.api_error_status == 429:
-        return "лимит запросов к Claude (429)"
-    if result.api_error_status in (401, 403):
-        return f"ключ не принят ({result.api_error_status}) — проверь ANTHROPIC_API_KEY в .env"
-    detail = "; ".join(result.errors or []) or result.result or ""
-    return _cut(f"{result.subtype}: {detail}", 300)
+@dataclass
+class _Reply:
+    """Ответ ИИ в том же виде, что раньше отдавал Claude Code: вызывающий код
+    читает structured_output / result / usage / duration_api_ms."""
+    structured_output: Any = None
+    result: str = ""
+    usage: dict = field(default_factory=dict)
+    duration_api_ms: int = 0
+    is_error: bool = False
+    api_error_status: int | None = None
+    subtype: str = "ok"
+    errors: list[str] = field(default_factory=list)
 
 
 class AI:
     def __init__(self) -> None:
-        # Один процесс Claude за раз: каждый — сотни мегабайт памяти рядом с Chromium
+        # Один запрос к ИИ за раз: во время проверки рядом с Chromium живёт ещё и ответ модели
         self.lock = asyncio.Lock()
         self.paused_until = 0.0
 
@@ -323,53 +328,120 @@ class AI:
         return text if len(text) <= ANSWER_MAX else text[:ANSWER_MAX].rsplit(" ", 1)[0] + "…"
 
     async def _run(self, prompt: str, *, system: str, model: str, effort: str, schema: dict | None,
-                   timeout: float, on_text: Callable[[str], None] | None = None):
-        # SDK тянет за собой Claude Code (~300 МБ) — импорт здесь: без токена ИИ не нужен, а тесты
-        # логики обходятся без пакета
-        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKError, ResultMessage, StreamEvent, query
+                   timeout: float, on_text: Callable[[str], None] | None = None) -> _Reply:
+        """Один запрос к своему OpenAI-совместимому шлюзу (AI_BASE_URL + AI_API_KEY).
 
-        stderr: deque[str] = deque(maxlen=5)
-        options = ClaudeAgentOptions(
-            model=model, effort=effort, system_prompt=system, tools=[], setting_sources=[], max_turns=MAX_TURNS,
-            output_format={"type": "json_schema", "schema": schema} if schema else None,
-            include_partial_messages=on_text is not None,
-            extra_args={"no-session-persistence": None}, env=self._env(), stderr=stderr.append,
-        )
-        result = None
-        text = ""
+        effort остался в сигнатуре от Claude Code: у обычной chat-модели такого
+        параметра нет, вызывающий код передаёт его как раньше.
+        Схема ответа едет двумя путями: response_format=json_object и текст схемы
+        в системном промпте; не разобрали JSON — один повтор с напоминанием.
+        on_text — стрим: куски ответа отдаются по мере генерации.
+        """
+        import aiohttp
+
+        def system_text() -> str:
+            if not schema:
+                return system
+            return (system + "\n\nВерни ТОЛЬКО JSON-объект по схеме ниже, без markdown, "
+                    "без пояснений и без текста вокруг:\n" + json.dumps(schema, ensure_ascii=False))
+
+        def payload(note: str | None = None, tokens: int | None = None) -> dict:
+            user = prompt if not note else prompt + "\n\n" + note
+            body: dict[str, Any] = {
+                "model": model,
+                "messages": [{"role": "system", "content": system_text()},
+                             {"role": "user", "content": user}],
+                "max_tokens": settings.ai_max_tokens if tokens is None else tokens,
+                "temperature": 0.2 if schema else 0.7,
+            }
+            if on_text is not None:
+                body.update(stream=True, stream_options={"include_usage": True})
+            elif schema:
+                body["response_format"] = {"type": "json_object"}
+            return body
+
+        url = settings.ai_base_url.rstrip("/") + "/chat/completions"
+        headers = {"Authorization": "Bearer " + settings.ai_key, "Content-Type": "application/json"}
+
+        async def request(body: dict) -> tuple[str, dict]:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as sess:
+                async with sess.post(url, json=body, headers=headers) as r:
+                    if r.status != 200:
+                        raw = (await r.text())[:300]
+                        if r.status == 429:
+                            raise AIError("лимит запросов к ИИ (429)")
+                        if r.status in (401, 403):
+                            raise AIError(f"ключ ИИ не принят ({r.status}) — проверь AI_API_KEY в .env")
+                        raise AIError(_cut(f"ИИ ответил HTTP {r.status}: {raw}", 300))
+                    if body.get("stream"):
+                        acc, buf, usg = "", "", {}
+                        async for chunk in r.content.iter_any():
+                            buf += chunk.decode("utf-8", "replace")
+                            while "\n" in buf:
+                                line, buf = buf.split("\n", 1)
+                                line = line.strip()
+                                if not line.startswith("data:"):
+                                    continue
+                                data = line[5:].strip()
+                                if not data or data == "[DONE]":
+                                    continue
+                                try:
+                                    event = json.loads(data)
+                                except ValueError:
+                                    continue
+                                if event.get("usage"):
+                                    usg = event["usage"]
+                                for choice in event.get("choices") or []:
+                                    delta = (choice.get("delta") or {}).get("content")
+                                    if delta:
+                                        acc += delta
+                                        on_text(acc)
+                        return acc, usg
+                    data = await r.json()
+                    usg = data.get("usage") or {}
+                    choices = data.get("choices") or [{}]
+                    msg = (choices[0] or {}).get("message") or {}
+                    content = msg.get("content") or ""
+                    if isinstance(content, list):   # часть моделей отдаёт массив частей
+                        content = "".join(str(p.get("text") or "") if isinstance(p, dict) else str(p)
+                                          for p in content)
+                    return str(content), usg
+
         started = time.monotonic()
+        structured = None
+        budget = settings.ai_max_tokens
         async with self.lock:
             try:
                 async with asyncio.timeout(timeout):
-                    async for message in query(prompt=prompt, options=options):
-                        if isinstance(message, ResultMessage):
-                            result = message
-                        elif on_text is not None and isinstance(message, StreamEvent):
-                            # Сырые события API: из них нужен только текст ответа по кусочкам
-                            delta = message.event.get("delta") or {}
-                            if message.event.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
-                                text += delta.get("text", "")
-                                on_text(text)
+                    text, usage = await request(payload(tokens=budget))
+                    if not (text or "").strip():
+                        # Пусто вместо ответа — это кончившийся потолок: модель с размышлениями съедает его целиком,
+                        # и на сам ответ ничего не остаётся. Тот же потолок повторит пустоту, поэтому даём вдвое.
+                        # Запрос тот же самый: пустота — не про формат, наводками её не лечат.
+                        budget *= 2
+                        log.warning("ИИ %s ответил пусто — повтор с потолком %s токенов", model, budget)
+                        text, usage = await request(payload(tokens=budget))
+                    if schema and (text or "").strip():
+                        structured = loose_json(text)
+                        if structured is None:
+                            log.warning("ИИ %s ответил не по схеме — повтор", model)
+                            text, usage = await request(payload(
+                                "Твой предыдущий ответ не был JSON. Верни только JSON-объект по схеме.",
+                                tokens=budget))
+                            structured = loose_json(text)
+                    if not (text or "").strip():
+                        raise AIError(f"пустой ответ даже с потолком {budget} токенов")
+                    if schema and structured is None:
+                        raise AIError(_cut("ИИ не отдал JSON по схеме: " + (text or "")[:200], 300))
             except TimeoutError:
                 raise AIError(f"нет ответа за {round(timeout / 60)} мин") from None
-            except ClaudeSDKError as e:
-                raise AIError(_cut(f"{e} {' / '.join(stderr)}", 300)) from e
-        if result is None:
-            raise AIError(_cut("Claude Code завершился без ответа " + " / ".join(stderr), 300))
-        if result.is_error:
-            raise AIError(_result_error(result))
-        log.info("ИИ %s/%s ответил за %.1f с (API %.1f с, токенов на выходе %s)", model, effort,
-                 time.monotonic() - started, (result.duration_api_ms or 0) / 1000, (result.usage or {}).get("output_tokens"))
-        return result
-
-    @staticmethod
-    def _env() -> dict[str, str]:
-        """Окружение процесса Claude Code: своё поверх унаследованного."""
-        env = {
-            "BOT_TOKEN": "",  # токен Telegram ему ни к чему
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",  # без телеметрии и проверок обновлений
-            "DISABLE_AUTOUPDATER": "1",
-        }
-        if settings.ai_proxy:
-            env.update(HTTPS_PROXY=settings.ai_proxy, HTTP_PROXY=settings.ai_proxy, NO_PROXY="localhost,127.0.0.1")
-        return env
+            except aiohttp.ClientError as e:
+                raise AIError(_cut(f"нет связи с ИИ-API: {type(e).__name__}", 300)) from e
+        usage = usage or {}
+        log.info("ИИ %s ответил за %.1f с (токенов на выходе %s)", model, time.monotonic() - started,
+                 usage.get("completion_tokens"))
+        return _Reply(structured_output=structured, result=text,
+                      usage={"input_tokens": usage.get("prompt_tokens"),
+                             "output_tokens": usage.get("completion_tokens"),
+                             "total_tokens": usage.get("total_tokens")},
+                      duration_api_ms=int((time.monotonic() - started) * 1000))

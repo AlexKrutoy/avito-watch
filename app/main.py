@@ -61,8 +61,8 @@ async def main() -> None:
     await wait_telegram(bot)
     await setup_profile(bot)
     monitor = Monitor(bot, db)
-    log.info("ИИ: %s", f"вердикты {settings.ai_verdict_model}, разбор {settings.ai_ask_model}, прокси "
-                       f"{settings.ai_proxy or 'нет'}" if settings.ai else "выключен — нет ANTHROPIC_API_KEY")
+    log.info("ИИ: %s", f"{settings.ai_base_url} · вердикты {settings.ai_verdict_model}, "
+                       f"разбор {settings.ai_ask_model}" if settings.ai else "выключен — нет AI_API_KEY")
     dp = Dispatcher()
     dp.include_routers(*handlers.build(db, monitor))
     task = asyncio.create_task(monitor.run())

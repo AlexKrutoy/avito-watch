@@ -190,7 +190,8 @@ def build(db: Db, monitor: Monitor) -> list[Router]:
             wish = " ".join(text.split())
             sql, args = "ai_wish = ?", (wish[:WISH_MAX],)
             banner = "✅ Запомнил — новые объявления ИИ сверит с этим" + (
-                f" (длинно — оставил первые {WISH_MAX} символов)" if len(wish) > WISH_MAX else "")
+                f" (✂️ длиннее {WISH_MAX} знаков: лишние {len(wish) - WISH_MAX} ИИ не увидит)"
+                if len(wish) > WISH_MAX else "")
         else:
             title = " ".join(text.split())
             sql, args = "name = ?", (title[:NAME_MAX],)

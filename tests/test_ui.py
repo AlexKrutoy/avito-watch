@@ -4,7 +4,7 @@ import pytest
 
 from app import ui
 from app.config import settings
-from app.logic import Change, Listing, Request, Verdict
+from app.logic import WISH_MAX, Change, Listing, Request, Verdict
 
 
 def watch_row(**kw):
@@ -29,7 +29,7 @@ def find_time(node):
 
 @pytest.fixture
 def ai_on(monkeypatch):
-    monkeypatch.setattr(settings, "claude_token", "token")
+    monkeypatch.setattr(settings, "ai_key", "token")
 
 
 def test_every_card_is_a_valid_rich_message(ai_on):
@@ -55,6 +55,16 @@ def test_every_card_is_a_valid_rich_message(ai_on):
     ]
     for card in cards:
         assert card.rich().blocks  # aiogram проверил каждую карточку по схеме Bot API
+
+
+def test_accepted_card_says_how_much_of_the_wish_was_cut(ai_on):
+    """Обрезанное «Что ищу» не проходит молча: в карточке видно, сколько знаков ИИ не увидит."""
+    long = " ".join(["нужны две плашки по 16 ГБ, DDR5 SO-DIMM, 4800 МГц, без ремонта"] * 6)
+    cut = Request.parse({"query": "DDR5 SO-DIMM 32 ГБ", "wish": long})
+    text = ui.accepted_card(None, "avito", cut).text()
+    assert (f"✂️ «Что ищу» длиннее {WISH_MAX} знаков: в проверку вошли первые {WISH_MAX}, "
+            f"ещё {len(long) - WISH_MAX} ИИ не увидит") in text
+    assert "✂️" not in ui.accepted_card(None, "avito", Request("DDR5", "DDR5", "две плашки по 16 ГБ")).text()
 
 
 def test_cheaper_note_shows_history_deal_and_buttons(ai_on):

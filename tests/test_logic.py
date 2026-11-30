@@ -236,6 +236,11 @@ def test_request_from_ai_answer():
     assert len(odd.query) == 100 and (odd.price_min, odd.price_max) == (None, None)
 
 
+    changed = Request.parse({"query": "DDR5 SO-DIMM 32 ГБ", "wish": "а" * 340})
+    assert changed is not None and changed.wish_lost == 40  # про обрезку «Что ищу» бот скажет в карточке
+    assert len(changed.wish or "") == 300
+
+
 def test_diff_finds_new_and_cheaper_only():
     known = {"1": 100, "2": 200, "3": None, "5": 50}
     fresh = [Listing("1", "a", "u1", 100), Listing("2", "b", "u2", 150), Listing("3", "c", "u3", 70),

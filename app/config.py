@@ -37,17 +37,22 @@ class Settings:
     # домашнего адреса Авито считает роботом и режет. Пусто — проверять и ночью
     night_hours = os.environ.get("NIGHT_HOURS", "1-7")
     data_dir = os.environ.get("DATA_DIR", "/data")
-    # Ключ API Anthropic; пусто — бот работает без ИИ. CLAUDE_CODE_OAUTH_TOKEN Claude Code понимает и сам
-    claude_token = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
-    # Прокси только для Claude: из РФ Anthropic не отвечает. Сайты и Telegram ходят своими путями
+    # ИИ — через свой OpenAI-совместимый шлюз (my-own). База и ключ обязательны, оба в .env:
+    # AI_BASE_URL и AI_API_KEY. Пусто — бот работает без ИИ.
+    ai_base_url = os.environ.get("AI_BASE_URL") or "https://gw.zynexx.ru/v1"
+    ai_key = (os.environ.get("AI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+              or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""))
+    # Прокси для ИИ, если шлюз недоступен напрямую; обычно пусто
     ai_proxy = os.environ.get("AI_PROXY", "")
-    # Вердикт к каждому объявлению — быстрая модель, разбор по кнопке — посильнее
-    ai_verdict_model = os.environ.get("AI_VERDICT_MODEL", "haiku")
-    ai_ask_model = os.environ.get("AI_ASK_MODEL", "sonnet")
+    # Вердикты и разбор по кнопке — модели шлюза (id вида <модель>-<провайдер>); можно разные
+    ai_verdict_model = os.environ.get("AI_VERDICT_MODEL") or "deepseek-v4.1-flash-1017-iishko-jail"
+    ai_ask_model = os.environ.get("AI_ASK_MODEL") or ai_verdict_model
+    # Потолок ответа: вердикты на пачку объявлений и разбор — влезают с запасом
+    ai_max_tokens = int(os.environ.get("AI_MAX_TOKENS") or 6000)
 
     @property
     def ai(self) -> bool:
-        return bool(self.claude_token)
+        return bool(self.ai_key)
 
     def minutes(self, site: str) -> tuple[int, int]:
         return self.wb_minutes if site == "wb" else self.avito_minutes

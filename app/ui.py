@@ -13,9 +13,9 @@ from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
 from app.config import settings
 from app.logic import (
-    DESCR_SHOWN, GOOD_DEAL, MATCHED_SHOWN, PRICE_STEPS, SITES, Change, Listing, Request, Verdict, deal_percent, plural,
-    posted_at, price_chain, price_text, priced_url, rub, seller_name, short, site_of, split_model_checks,
-    stored_keywords, wb_item_id,
+    DESCR_SHOWN, GOOD_DEAL, MATCHED_SHOWN, PRICE_STEPS, SITES, WISH_MAX, Change, Listing, Request, Verdict,
+    deal_percent, plural, posted_at, price_chain, price_text, priced_url, rub, seller_name, short, site_of,
+    split_model_checks, stored_keywords, wb_item_id,
 )
 from app.rich import (
     Block, Bullets, Button, Buttons, Card, Details, Fields, Footer, Heading, Inline, Para, Photo, Pre, Quote, Thinking, b,
@@ -225,9 +225,13 @@ def accepted_card(pause_until: float | None = None, site: str = "avito", request
     if request is None:
         return Card(head, Para("🤖 ИИ не ответил — ищу как написано.")) if ai_failed else Card(head)
     price = price_text(request.price_min, request.price_max)
-    return Card(head, Para(["🤖 Ищу ", b(request.query), *([" · ", price] if price else [])]),
-                Quote(request.wish, credit="сверю с каждым товаром" if site == "wb" else "сверю с каждым объявлением")
-                if request.wish else None)
+    out = Card(head, Para(["🤖 Ищу ", b(request.query), *([" · ", price] if price else [])]),
+               Quote(request.wish, credit="сверю с каждым товаром" if site == "wb" else "сверю с каждым объявлением")
+               if request.wish else None)
+    if request.wish_lost:
+        out.add(Para(f"✂️ «Что ищу» длиннее {WISH_MAX} знаков: в проверку вошли первые {WISH_MAX}, "
+                     f"ещё {request.wish_lost} ИИ не увидит — сократи в настройках поиска."))
+    return out
 
 
 def parsing_card(query: str) -> Card:

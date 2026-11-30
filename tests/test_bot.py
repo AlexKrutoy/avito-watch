@@ -19,7 +19,7 @@ from app import ui  # noqa: E402
 from app.ai import AIError  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import Db  # noqa: E402
-from app.logic import Listing, Request  # noqa: E402
+from app.logic import Listing, Request, WISH_MAX  # noqa: E402
 from app.monitor import Monitor  # noqa: E402
 
 ME = 1
@@ -103,7 +103,7 @@ class FakeAI:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "admin_ids", frozenset({ME}))
-    monkeypatch.setattr(settings, "claude_token", "token")
+    monkeypatch.setattr(settings, "ai_key", "token")
 
     async def make(ai=None):
         db = await Db.open(str(tmp_path / "bot.sqlite"))
@@ -159,6 +159,27 @@ def test_start_add_search_and_edit_keywords_in_place(env):
     assert [c.message_id for c in session.sent(DeleteMessage)] == [4, 5, 7]  # ответы убраны из чата
     assert w["keywords"] == "торг\n-на запчасти" and (w["price_min"], w["price_max"]) == (10000, 20000)
     assert "Где искать «что-то непонятное»" in sent[-2]  # после ввода текст — снова новый поиск
+
+
+def test_long_wish_tells_how_much_the_ai_will_not_see(env):
+    """«Что ищу» длиннее лимита — бот сам говорит, сколько знаков в проверку не войдёт: молча резать нельзя."""
+    typed = "нужны две плашки по 16 ГБ " * 20
+    keeps = " ".join(typed.split())
+
+    async def run():
+        db, bot, session, monitor, dp = await env()
+        await dp.feed_update(bot, text_update(1, f"Смотри {SEARCH}"))
+        watch = (await db.watches(ME))[0]
+        await dp.feed_update(bot, callback(2, ui.W(action="wish", id=watch["id"]).pack()))
+        await dp.feed_update(bot, text_update(3, typed))
+        w = await db.watch(watch["id"], ME)
+        await db.close()
+        return session, w
+
+    session, w = asyncio.run(run())
+    assert len(w["ai_wish"]) == WISH_MAX and len(keeps) > WISH_MAX
+    assert f"✂️ длиннее {WISH_MAX} знаков: лишние {len(keeps) - WISH_MAX} ИИ не увидит" in \
+           texts(session.sent(EditMessageText))[-1]
 
 
 def test_text_query_asks_where_to_search_and_adds_it_there(env):

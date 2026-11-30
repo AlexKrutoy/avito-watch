@@ -264,6 +264,7 @@ class Request:
     wish: str | None = None
     price_min: int | None = None
     price_max: int | None = None
+    wish_lost: int = 0   # знаков «Что ищу» не влезло в WISH_MAX: об этом предупреждаем, а не режем молча
 
     @classmethod
     def parse(cls, data: Any) -> "Request | None":
@@ -277,7 +278,8 @@ class Request:
                   for v in (data.get("price_min"), data.get("price_max")))
         if lo and hi and lo > hi:
             lo, hi = hi, lo
-        return cls(query[:QUERY_MAX], name[:NAME_MAX] or None, wish[:WISH_MAX] or None, lo, hi)
+        return cls(query[:QUERY_MAX], name[:NAME_MAX] or None, wish[:WISH_MAX] or None, lo, hi,
+                   max(0, len(wish) - WISH_MAX))
 
 
 def text_search_url(site: str, text: str, avito_city: str) -> str | None:
