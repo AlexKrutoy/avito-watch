@@ -1,4 +1,5 @@
 """SQLite: поиски, объявления, которые в них уже видели, и скрытые продавцы."""
+
 from __future__ import annotations
 
 from typing import Callable
@@ -6,7 +7,16 @@ from typing import Callable
 import aiosqlite
 
 from app.logic import (
-    SIFTED, SITES, Listing, Request, Verdict, merge_checks, product_key, seller_keys, seller_label, site_of,
+    SIFTED,
+    SITES,
+    Listing,
+    Request,
+    Verdict,
+    merge_checks,
+    product_key,
+    seller_keys,
+    seller_label,
+    site_of,
 )
 
 SCHEMA = """
@@ -90,15 +100,29 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 # Колонки, появившиеся после первой выкладки: в старую базу их добавляем при запуске
-ADDED_COLUMNS = (("watches", "name", "TEXT"), ("watches", "min_price", "INTEGER"), ("watches", "keywords", "TEXT"),
-                 ("watches", "total", "INTEGER"), ("items", "descr", "TEXT"), ("watches", "price_min", "INTEGER"),
-                 ("watches", "price_max", "INTEGER"), ("items", "seller_keys", "TEXT"), ("items", "seller_label", "TEXT"),
-                 ("watches", "skip_shops", "INTEGER NOT NULL DEFAULT 0"), ("watches", "median_price", "INTEGER"),
-                 ("watches", "ai_on", "INTEGER NOT NULL DEFAULT 1"), ("watches", "ai_filter", "INTEGER NOT NULL DEFAULT 0"),
-                 ("watches", "ai_wish", "TEXT"), ("items", "snippet", "TEXT"), ("items", "place", "TEXT"),
-                 ("items", "seller", "TEXT"), ("items", "product", "TEXT"),
-                 ("watches", "site", "TEXT NOT NULL DEFAULT 'avito'"), ("items", "info", "TEXT"),
-                 ("items", "verdict", "TEXT"))
+ADDED_COLUMNS = (
+    ("watches", "name", "TEXT"),
+    ("watches", "min_price", "INTEGER"),
+    ("watches", "keywords", "TEXT"),
+    ("watches", "total", "INTEGER"),
+    ("items", "descr", "TEXT"),
+    ("watches", "price_min", "INTEGER"),
+    ("watches", "price_max", "INTEGER"),
+    ("items", "seller_keys", "TEXT"),
+    ("items", "seller_label", "TEXT"),
+    ("watches", "skip_shops", "INTEGER NOT NULL DEFAULT 0"),
+    ("watches", "median_price", "INTEGER"),
+    ("watches", "ai_on", "INTEGER NOT NULL DEFAULT 1"),
+    ("watches", "ai_filter", "INTEGER NOT NULL DEFAULT 0"),
+    ("watches", "ai_wish", "TEXT"),
+    ("items", "snippet", "TEXT"),
+    ("items", "place", "TEXT"),
+    ("items", "seller", "TEXT"),
+    ("items", "product", "TEXT"),
+    ("watches", "site", "TEXT NOT NULL DEFAULT 'avito'"),
+    ("items", "info", "TEXT"),
+    ("items", "verdict", "TEXT"),
+)
 
 # Объявление, которое 60 дней не попадалось на первой странице, забываем: всплывёт снова — придёт как новое
 FORGET_AFTER = "-60 days"
@@ -116,7 +140,12 @@ class Db:
         await conn.execute("PRAGMA journal_mode = WAL")
         await conn.executescript(SCHEMA)
         for table, column, kind in ADDED_COLUMNS:
-            columns = {row[1] for row in await (await conn.execute(f"PRAGMA table_info({table})")).fetchall()}
+            columns = {
+                row[1]
+                for row in await (
+                    await conn.execute(f"PRAGMA table_info({table})")
+                ).fetchall()
+            }
             if column not in columns:
                 await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         await conn.commit()
@@ -125,63 +154,112 @@ class Db:
     async def close(self) -> None:
         await self.conn.close()
 
-    async def add_watch(self, chat_id: int, url: str, request: Request | None = None) -> tuple[int, bool]:
+    async def add_watch(
+        self, chat_id: int, url: str, request: Request | None = None
+    ) -> tuple[int, bool]:
         """id поиска и True, если он новый. Сайт — по ссылке; request — что ИИ понял из просьбы своими словами:
         название, «Что ищу» и цена ложатся в поиск сразу, до первой проверки."""
         r = request or Request("")
         cur = await self.conn.execute(
             "INSERT OR IGNORE INTO watches (chat_id, url, site, name, ai_wish, price_min, price_max) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (chat_id, url, site_of(url) or "avito", r.name, r.wish, r.price_min, r.price_max))
+            (
+                chat_id,
+                url,
+                site_of(url) or "avito",
+                r.name,
+                r.wish,
+                r.price_min,
+                r.price_max,
+            ),
+        )
         await self.conn.commit()
         if cur.rowcount:
             return cur.lastrowid, True
-        row = await (await self.conn.execute(
-            "SELECT id FROM watches WHERE chat_id = ? AND url = ?", (chat_id, url))).fetchone()
+        row = await (
+            await self.conn.execute(
+                "SELECT id FROM watches WHERE chat_id = ? AND url = ?", (chat_id, url)
+            )
+        ).fetchone()
         return row["id"], False
 
     async def watches(self, chat_id: int) -> list[aiosqlite.Row]:
-        return list(await (await self.conn.execute(
-            "SELECT * FROM watches WHERE chat_id = ? ORDER BY id", (chat_id,))).fetchall())
+        return list(
+            await (
+                await self.conn.execute(
+                    "SELECT * FROM watches WHERE chat_id = ? ORDER BY id", (chat_id,)
+                )
+            ).fetchall()
+        )
 
     async def watch(self, watch_id: int, chat_id: int) -> aiosqlite.Row | None:
-        return await (await self.conn.execute(
-            "SELECT * FROM watches WHERE id = ? AND chat_id = ?", (watch_id, chat_id))).fetchone()
+        return await (
+            await self.conn.execute(
+                "SELECT * FROM watches WHERE id = ? AND chat_id = ?",
+                (watch_id, chat_id),
+            )
+        ).fetchone()
 
     async def update(self, watch_id: int, chat_id: int, sql: str, *args) -> bool:
         """Изменить свой поиск: чужой (другого админа) не трогаем."""
-        cur = await self.conn.execute(f"UPDATE watches SET {sql} WHERE id = ? AND chat_id = ?",
-                                      (*args, watch_id, chat_id))
+        cur = await self.conn.execute(
+            f"UPDATE watches SET {sql} WHERE id = ? AND chat_id = ?",
+            (*args, watch_id, chat_id),
+        )
         await self.conn.commit()
         return bool(cur.rowcount)
 
     async def delete(self, watch_id: int, chat_id: int) -> bool:
-        cur = await self.conn.execute("DELETE FROM watches WHERE id = ? AND chat_id = ?", (watch_id, chat_id))
+        cur = await self.conn.execute(
+            "DELETE FROM watches WHERE id = ? AND chat_id = ?", (watch_id, chat_id)
+        )
         await self.conn.commit()
         return bool(cur.rowcount)
 
     async def due(self, now: float) -> list[aiosqlite.Row]:
-        return list(await (await self.conn.execute(
-            "SELECT * FROM watches WHERE active = 1 AND next_check <= ? ORDER BY next_check", (now,))).fetchall())
+        return list(
+            await (
+                await self.conn.execute(
+                    "SELECT * FROM watches WHERE active = 1 AND next_check <= ? ORDER BY next_check",
+                    (now,),
+                )
+            ).fetchall()
+        )
 
     async def known(self, watch_id: int) -> dict[str, int | None]:
-        rows = await (await self.conn.execute(
-            "SELECT item_id, price FROM items WHERE watch_id = ?", (watch_id,))).fetchall()
+        rows = await (
+            await self.conn.execute(
+                "SELECT item_id, price FROM items WHERE watch_id = ?", (watch_id,)
+            )
+        ).fetchall()
         return {r["item_id"]: r["price"] for r in rows}
 
     async def descriptions(self, watch_id: int, item_ids: list[str]) -> dict[str, str]:
         """Полные описания, прочитанные раньше: страницу объявления второй раз не открываем."""
         if not item_ids:
             return {}
-        rows = await (await self.conn.execute(
-            f"""SELECT item_id, descr FROM items WHERE watch_id = ? AND descr IS NOT NULL
-                AND item_id IN ({", ".join("?" * len(item_ids))})""", (watch_id, *item_ids))).fetchall()
+        rows = await (
+            await self.conn.execute(
+                f"""SELECT item_id, descr FROM items WHERE watch_id = ? AND descr IS NOT NULL
+                AND item_id IN ({", ".join("?" * len(item_ids))})""",
+                (watch_id, *item_ids),
+            )
+        ).fetchall()
         return {r["item_id"]: r["descr"] for r in rows}
 
-    async def save(self, watch_id: int, title: str, total: int | None, listings: list[Listing], now: float,
-                   next_check: float, skip: set[str] | frozenset[str] = frozenset(),
-                   fits: Callable[[Listing], bool] | None = None, known: dict[str, int | None] | None = None,
-                   median: int | None = None) -> None:
+    async def save(
+        self,
+        watch_id: int,
+        title: str,
+        total: int | None,
+        listings: list[Listing],
+        now: float,
+        next_check: float,
+        skip: set[str] | frozenset[str] = frozenset(),
+        fits: Callable[[Listing], bool] | None = None,
+        known: dict[str, int | None] | None = None,
+        median: int | None = None,
+    ) -> None:
         """Запомнить выдачу. skip — объявления, которые разберём в следующий раз: их не запоминаем;
         fits — что считать в «самом дешёвом» (диапазон цены поиска, без скрытых продавцов);
         known — цены до этой проверки: новые объявления и сменившие цену попадают в историю цен."""
@@ -197,96 +275,176 @@ class Db:
                    seller = coalesce(excluded.seller, items.seller),
                    seller_keys = coalesce(excluded.seller_keys, items.seller_keys),
                    seller_label = coalesce(excluded.seller_label, items.seller_label), info = coalesce(excluded.info, items.info), last_seen = datetime('now')""",
-            [(watch_id, i.id, i.title, i.price, i.url, i.snippet, i.place, i.descr, i.seller,
-              "\n".join(seller_keys(i)) or None, seller_label(i), i.info) for i in listings if i.id not in skip])
+            [
+                (
+                    watch_id,
+                    i.id,
+                    i.title,
+                    i.price,
+                    i.url,
+                    i.snippet,
+                    i.place,
+                    i.descr,
+                    i.seller,
+                    "\n".join(seller_keys(i)) or None,
+                    seller_label(i),
+                    i.info,
+                )
+                for i in listings
+                if i.id not in skip
+            ],
+        )
         await self.conn.executemany(
             "INSERT INTO price_history (watch_id, item_id, price) VALUES (?, ?, ?)",
-            [(watch_id, i.id, i.price) for i in listings
-             if i.id not in skip and (i.id not in known or known[i.id] != i.price)])
+            [
+                (watch_id, i.id, i.price)
+                for i in listings
+                if i.id not in skip and (i.id not in known or known[i.id] != i.price)
+            ],
+        )
         await self.conn.execute(
-            "DELETE FROM items WHERE watch_id = ? AND last_seen < datetime('now', ?)", (watch_id, FORGET_AFTER))
+            "DELETE FROM items WHERE watch_id = ? AND last_seen < datetime('now', ?)",
+            (watch_id, FORGET_AFTER),
+        )
         prices = [i.price for i in listings if i.price and (fits is None or fits(i))]
         await self.conn.execute(
             """UPDATE watches SET title = ?, total = ?, checked_at = ?, next_check = ?, items_count = ?,
                    min_price = ?, median_price = ?, fails = 0, last_error = NULL WHERE id = ?""",
-            (title, total, now, next_check, len(listings), min(prices, default=None), median, watch_id))
+            (
+                title,
+                total,
+                now,
+                next_check,
+                len(listings),
+                min(prices, default=None),
+                median,
+                watch_id,
+            ),
+        )
         await self.conn.commit()
 
-    async def item(self, watch_id: int, item_id: str, chat_id: int) -> aiosqlite.Row | None:
+    async def item(
+        self, watch_id: int, item_id: str, chat_id: int
+    ) -> aiosqlite.Row | None:
         """Объявление своего поиска вместе с тем, что о поиске нужно ИИ, — для «Спросить ИИ»."""
-        return await (await self.conn.execute(
-            """SELECT i.*, w.title AS search_title, w.name AS search_name, w.ai_wish, w.median_price, w.site
+        return await (
+            await self.conn.execute(
+                """SELECT i.*, w.title AS search_title, w.name AS search_name, w.ai_wish, w.median_price, w.site
                FROM items i JOIN watches w ON w.id = i.watch_id
-               WHERE i.watch_id = ? AND i.item_id = ? AND w.chat_id = ?""", (watch_id, item_id, chat_id))).fetchone()
+               WHERE i.watch_id = ? AND i.item_id = ? AND w.chat_id = ?""",
+                (watch_id, item_id, chat_id),
+            )
+        ).fetchone()
 
     async def set_description(self, watch_id: int, item_id: str, descr: str) -> None:
-        await self.conn.execute("UPDATE items SET descr = ? WHERE watch_id = ? AND item_id = ?",
-                                (descr, watch_id, item_id))
+        await self.conn.execute(
+            "UPDATE items SET descr = ? WHERE watch_id = ? AND item_id = ?",
+            (descr, watch_id, item_id),
+        )
         await self.conn.commit()
 
     async def prices(self, watch_id: int, item_id: str) -> list[int]:
         """Цены объявления по порядку — от первой увиденной к текущей."""
-        rows = await (await self.conn.execute(
-            """SELECT price FROM price_history WHERE watch_id = ? AND item_id = ? AND price IS NOT NULL
-               ORDER BY seen_at, rowid""", (watch_id, item_id))).fetchall()
+        rows = await (
+            await self.conn.execute(
+                """SELECT price FROM price_history WHERE watch_id = ? AND item_id = ? AND price IS NOT NULL
+               ORDER BY seen_at, rowid""",
+                (watch_id, item_id),
+            )
+        ).fetchall()
         return [r["price"] for r in rows]
 
     async def failed(self, watch_id: int, error: str, next_check: float) -> int:
         """Записать неудачную проверку; вернуть, сколько их подряд."""
         await self.conn.execute(
             "UPDATE watches SET fails = fails + 1, last_error = ?, next_check = ? WHERE id = ?",
-            (error, next_check, watch_id))
+            (error, next_check, watch_id),
+        )
         await self.conn.commit()
-        row = await (await self.conn.execute("SELECT fails FROM watches WHERE id = ?", (watch_id,))).fetchone()
+        row = await (
+            await self.conn.execute(
+                "SELECT fails FROM watches WHERE id = ?", (watch_id,)
+            )
+        ).fetchone()
         return row["fails"] if row else 0
 
     async def active_counts(self) -> dict[str, int]:
         """Сколько поисков на слежке у каждого сайта."""
-        rows = await (await self.conn.execute(
-            "SELECT site, count(*) AS n FROM watches WHERE active = 1 GROUP BY site")).fetchall()
+        rows = await (
+            await self.conn.execute(
+                "SELECT site, count(*) AS n FROM watches WHERE active = 1 GROUP BY site"
+            )
+        ).fetchall()
         return {site: 0 for site in SITES} | {r["site"]: r["n"] for r in rows}
 
-    async def item_seller(self, watch_id: int, item_id: str, chat_id: int) -> tuple[list[str], str] | None:
+    async def item_seller(
+        self, watch_id: int, item_id: str, chat_id: int
+    ) -> tuple[list[str], str] | None:
         """Ключи и подпись продавца объявления из своего поиска — для кнопки под уведомлением."""
-        row = await (await self.conn.execute(
-            """SELECT i.seller_keys, i.seller_label FROM items i JOIN watches w ON w.id = i.watch_id
+        row = await (
+            await self.conn.execute(
+                """SELECT i.seller_keys, i.seller_label FROM items i JOIN watches w ON w.id = i.watch_id
                WHERE i.watch_id = ? AND i.item_id = ? AND w.chat_id = ? AND i.seller_keys IS NOT NULL""",
-            (watch_id, item_id, chat_id))).fetchone()
+                (watch_id, item_id, chat_id),
+            )
+        ).fetchone()
         return (row["seller_keys"].split("\n"), row["seller_label"]) if row else None
 
     async def hide_seller(self, chat_id: int, keys: list[str], label: str) -> None:
-        await self.conn.execute("INSERT OR IGNORE INTO hidden_sellers (chat_id, keys, label) VALUES (?, ?, ?)",
-                                (chat_id, "\n".join(keys), label))
+        await self.conn.execute(
+            "INSERT OR IGNORE INTO hidden_sellers (chat_id, keys, label) VALUES (?, ?, ?)",
+            (chat_id, "\n".join(keys), label),
+        )
         await self.conn.commit()
 
     async def unhide_seller(self, chat_id: int, keys: list[str]) -> None:
         """Вернуть продавца: убрать скрытия, где есть хоть один из его ключей."""
         rows = await self.hidden_sellers(chat_id)
         ids = [r["id"] for r in rows if set(r["keys"].split("\n")) & set(keys)]
-        await self.conn.executemany("DELETE FROM hidden_sellers WHERE id = ?", [(i,) for i in ids])
+        await self.conn.executemany(
+            "DELETE FROM hidden_sellers WHERE id = ?", [(i,) for i in ids]
+        )
         await self.conn.commit()
 
     async def unhide_by_id(self, hidden_id: int, chat_id: int) -> None:
-        await self.conn.execute("DELETE FROM hidden_sellers WHERE id = ? AND chat_id = ?", (hidden_id, chat_id))
+        await self.conn.execute(
+            "DELETE FROM hidden_sellers WHERE id = ? AND chat_id = ?",
+            (hidden_id, chat_id),
+        )
         await self.conn.commit()
 
     async def hidden_sellers(self, chat_id: int) -> list[aiosqlite.Row]:
-        return list(await (await self.conn.execute(
-            "SELECT * FROM hidden_sellers WHERE chat_id = ? ORDER BY id DESC", (chat_id,))).fetchall())
+        return list(
+            await (
+                await self.conn.execute(
+                    "SELECT * FROM hidden_sellers WHERE chat_id = ? ORDER BY id DESC",
+                    (chat_id,),
+                )
+            ).fetchall()
+        )
 
     async def hidden_seller(self, hidden_id: int, chat_id: int) -> aiosqlite.Row | None:
-        return await (await self.conn.execute(
-            "SELECT * FROM hidden_sellers WHERE id = ? AND chat_id = ?", (hidden_id, chat_id))).fetchone()
+        return await (
+            await self.conn.execute(
+                "SELECT * FROM hidden_sellers WHERE id = ? AND chat_id = ?",
+                (hidden_id, chat_id),
+            )
+        ).fetchone()
 
     async def hidden_keys(self, chat_id: int) -> set[str]:
-        rows = await (await self.conn.execute(
-            "SELECT keys FROM hidden_sellers WHERE chat_id = ?", (chat_id,))).fetchall()
+        rows = await (
+            await self.conn.execute(
+                "SELECT keys FROM hidden_sellers WHERE chat_id = ?", (chat_id,)
+            )
+        ).fetchall()
         return {key for r in rows for key in r["keys"].split("\n")}
 
     async def set_item_products(self, watch_id: int, products: dict[str, str]) -> None:
         """Модель объявления, когда вердикта нет, а «Спросить ИИ» нужна память о модели."""
-        await self.conn.executemany("UPDATE items SET product = ? WHERE watch_id = ? AND item_id = ?",
-                                    [(name, watch_id, item_id) for item_id, name in products.items()])
+        await self.conn.executemany(
+            "UPDATE items SET product = ? WHERE watch_id = ? AND item_id = ?",
+            [(name, watch_id, item_id) for item_id, name in products.items()],
+        )
         await self.conn.commit()
 
     async def set_verdicts(self, watch_id: int, verdicts: dict[str, Verdict]) -> None:
@@ -294,23 +452,33 @@ class Db:
         «Спросить ИИ» найдёт память о модели."""
         await self.conn.executemany(
             "UPDATE items SET verdict = ?, product = coalesce(?, product) WHERE watch_id = ? AND item_id = ?",
-            [(v.kind, v.product, watch_id, item_id) for item_id, v in verdicts.items()])
+            [(v.kind, v.product, watch_id, item_id) for item_id, v in verdicts.items()],
+        )
         await self.conn.commit()
 
     async def sifted(self, watch_id: int) -> set[str]:
         """Объявления поиска, которые ИИ отсеял: приманки и не тот товар."""
-        rows = await (await self.conn.execute(
-            f"SELECT item_id FROM items WHERE watch_id = ? AND verdict IN ({', '.join('?' * len(SIFTED))})",
-            (watch_id, *SIFTED))).fetchall()
+        rows = await (
+            await self.conn.execute(
+                f"SELECT item_id FROM items WHERE watch_id = ? AND verdict IN ({', '.join('?' * len(SIFTED))})",
+                (watch_id, *SIFTED),
+            )
+        ).fetchall()
         return {r["item_id"] for r in rows}
 
     async def product_names(self, limit: int = 40) -> list[str]:
         """Модели, о которых ИИ уже знает, — свежие первыми: подсказка ИИ называть их так же."""
-        rows = await (await self.conn.execute(
-            "SELECT name FROM products ORDER BY updated_at DESC, id DESC LIMIT ?", (limit,))).fetchall()
+        rows = await (
+            await self.conn.execute(
+                "SELECT name FROM products ORDER BY updated_at DESC, id DESC LIMIT ?",
+                (limit,),
+            )
+        ).fetchall()
         return [r["name"] for r in rows]
 
-    async def product(self, name: str | None = None, product_id: int | None = None) -> aiosqlite.Row | None:
+    async def product(
+        self, name: str | None = None, product_id: int | None = None
+    ) -> aiosqlite.Row | None:
         if product_id is not None:
             sql, arg = "SELECT * FROM products WHERE id = ?", product_id
         elif name:
@@ -320,7 +488,11 @@ class Db:
         return await (await self.conn.execute(sql, (arg,))).fetchone()
 
     async def products(self) -> list[aiosqlite.Row]:
-        return list(await (await self.conn.execute("SELECT * FROM products ORDER BY name")).fetchall())
+        return list(
+            await (
+                await self.conn.execute("SELECT * FROM products ORDER BY name")
+            ).fetchall()
+        )
 
     async def remember_checks(self, name: str, checks: list[str]) -> aiosqlite.Row:
         """Дописать пункты в память о модели (без повторов); модели ещё нет — завести."""
@@ -329,18 +501,23 @@ class Db:
         await self.conn.execute(
             """INSERT INTO products (key, name, checks) VALUES (?, ?, ?)
                ON CONFLICT (key) DO UPDATE SET checks = excluded.checks, updated_at = datetime('now')""",
-            (product_key(name), name, "\n".join(merged)))
+            (product_key(name), name, "\n".join(merged)),
+        )
         await self.conn.commit()
         return await self.product(name)
 
     async def set_checks(self, product_id: int, checks: list[str]) -> None:
-        await self.conn.execute("UPDATE products SET checks = ?, updated_at = datetime('now') WHERE id = ?",
-                                ("\n".join(merge_checks([], checks)), product_id))
+        await self.conn.execute(
+            "UPDATE products SET checks = ?, updated_at = datetime('now') WHERE id = ?",
+            ("\n".join(merge_checks([], checks)), product_id),
+        )
         await self.conn.commit()
 
     async def used_product(self, product_id: int) -> None:
         """Память пригодилась: разбор обошёлся без повторного списка слабых мест."""
-        await self.conn.execute("UPDATE products SET uses = uses + 1 WHERE id = ?", (product_id,))
+        await self.conn.execute(
+            "UPDATE products SET uses = uses + 1 WHERE id = ?", (product_id,)
+        )
         await self.conn.commit()
 
     async def forget_product(self, product_id: int) -> None:
@@ -348,11 +525,14 @@ class Db:
         await self.conn.commit()
 
     async def get_meta(self, key: str) -> str | None:
-        row = await (await self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,))).fetchone()
+        row = await (
+            await self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,))
+        ).fetchone()
         return row["value"] if row else None
 
     async def set_meta(self, key: str, value: str) -> None:
         await self.conn.execute(
             "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            (key, value))
+            (key, value),
+        )
         await self.conn.commit()

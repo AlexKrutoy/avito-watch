@@ -1,4 +1,5 @@
 """Настройки из окружения (.env на сервере)."""
+
 from __future__ import annotations
 
 import os
@@ -40,12 +41,17 @@ class Settings:
     # ИИ — через свой OpenAI-совместимый шлюз (my-own). База и ключ обязательны, оба в .env:
     # AI_BASE_URL и AI_API_KEY. Пусто — бот работает без ИИ.
     ai_base_url = os.environ.get("AI_BASE_URL") or "https://gw.zynexx.ru/v1"
-    ai_key = (os.environ.get("AI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
-              or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""))
+    ai_key = (
+        os.environ.get("AI_API_KEY")
+        or os.environ.get("ANTHROPIC_API_KEY")
+        or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+    )
     # Прокси для ИИ, если шлюз недоступен напрямую; обычно пусто
     ai_proxy = os.environ.get("AI_PROXY", "")
     # Вердикты и разбор по кнопке — модели шлюза (id вида <модель>-<провайдер>); можно разные
-    ai_verdict_model = os.environ.get("AI_VERDICT_MODEL") or "deepseek-v4.1-flash-1017-iishko-jail"
+    ai_verdict_model = (
+        os.environ.get("AI_VERDICT_MODEL") or "deepseek-v4.1-flash-1017-iishko-jail"
+    )
     ai_ask_model = os.environ.get("AI_ASK_MODEL") or ai_verdict_model
     # Потолок ответа: вердикты на пачку объявлений и разбор — влезают с запасом
     ai_max_tokens = int(os.environ.get("AI_MAX_TOKENS") or 6000)

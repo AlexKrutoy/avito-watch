@@ -1,6 +1,7 @@
 """Браузер для сайтов: настоящий Google Chrome через patchright (Playwright без следов автоматизации), в окне
 виртуального экрана Xvfb и с видеокартой сервера. Безоконный браузер и браузер без WebGL антиботы узнают сразу:
 WB пускает только так (проверено 23.10.2026), Авито — и попроще, Ozon не пускает даже так."""
+
 from __future__ import annotations
 
 import logging
@@ -12,8 +13,17 @@ from patchright.async_api import TimeoutError as PlaywrightTimeout
 
 from app.config import settings
 
-__all__ = ["ARGS", "Blocked", "BrowserContext", "LayoutChanged", "NotFound", "Page", "PlaywrightTimeout", "Response",
-           "browser"]
+__all__ = [
+    "ARGS",
+    "Blocked",
+    "BrowserContext",
+    "LayoutChanged",
+    "NotFound",
+    "Page",
+    "PlaywrightTimeout",
+    "Response",
+    "browser",
+]
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +31,13 @@ log = logging.getLogger(__name__)
 # Chrome в Xvfb зависает, через GLX выходит программный llvmpipe, без флагов WebGL нет вовсе. Язык — флагом:
 # locale в Playwright оставил бы в navigator.languages один ru-RU, а у живого Chrome их четыре. Часовой пояс
 # Chrome берёт из TZ контейнера
-ARGS = ["--use-gl=angle", "--use-angle=gl-egl", "--ignore-gpu-blocklist", "--lang=ru-RU", "--window-size=1600,1000"]
+ARGS = [
+    "--use-gl=angle",
+    "--use-angle=gl-egl",
+    "--ignore-gpu-blocklist",
+    "--lang=ru-RU",
+    "--window-size=1600,1000",
+]
 
 _WEBGL = """() => { const gl = document.createElement('canvas').getContext('webgl');
                    const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
@@ -47,14 +63,25 @@ async def browser() -> AsyncIterator[BrowserContext]:
     global _webgl_logged
     async with async_playwright() as pw:
         ctx = await pw.chromium.launch_persistent_context(
-            settings.profile_dir, channel="chrome", headless=False, no_viewport=True, args=ARGS)
+            settings.profile_dir,
+            channel="chrome",
+            headless=False,
+            no_viewport=True,
+            args=ARGS,
+        )
         try:
-            if not _webgl_logged:  # без видеокарты WB не пускает — видно в логе с первого запуска
+            if (
+                not _webgl_logged
+            ):  # без видеокарты WB не пускает — видно в логе с первого запуска
                 _webgl_logged = True
                 page = ctx.pages[0] if ctx.pages else await ctx.new_page()
                 webgl = await page.evaluate(_WEBGL)
-                log.log(logging.INFO if webgl else logging.WARNING, "WebGL в браузере: %s",
-                        webgl or "нет — проверь /dev/dri в контейнере, без него WB не пустит")
+                log.log(
+                    logging.INFO if webgl else logging.WARNING,
+                    "WebGL в браузере: %s",
+                    webgl
+                    or "нет — проверь /dev/dri в контейнере, без него WB не пустит",
+                )
             yield ctx
         finally:
             await ctx.close()

@@ -1,4 +1,5 @@
 """Чистая логика без сети: ссылки Авито и WB, сравнение выдачи, ключевые слова, цены и продавцы."""
+
 from __future__ import annotations
 
 import re
@@ -19,7 +20,9 @@ _DROP_PARAMS = frozenset({"s", "p", "context"})
 _ITEM_PATH = re.compile(r"_\d{6,}$")
 WB_SEARCH = "/catalog/0/search.aspx"
 _WB_ITEM = re.compile(r"^/catalog/(\d+)/detail\.aspx$")
-_WB_NUMBERED = re.compile(r"^/catalog/\d+(/|$)")  # товар и его подстраницы (отзывы, вопросы) — не выдача
+_WB_NUMBERED = re.compile(
+    r"^/catalog/\d+(/|$)"
+)  # товар и его подстраницы (отзывы, вопросы) — не выдача
 # Страница выдачи всегда первая; targetUrl, entrypoint и utm — метки переходов
 _WB_DROP = frozenset({"page", "targetUrl", "entrypoint", "bid"})
 
@@ -33,12 +36,22 @@ class Listing:
     image: str | None = None
     place: str | None = None
     date: str | None = None
-    snippet: str | None = None   # начало описания из карточки; длинное Авито обрезает на «...»
-    reserved: bool = False       # «Забронировано»: кто-то уже оформил покупку с доставкой
-    descr: str | None = None     # полное описание со страницы объявления, если её открывали
-    seller: str | None = None    # имя продавца — если карточка его показывает (бывает не у всех)
-    seller_id: str | None = None  # id профиля из ссылки /brands/<id>; у WB — «wb» и id продавца
-    info: str | None = None      # WB: рейтинг и отзывы товара, рейтинг продавца, остаток — одной строкой
+    snippet: str | None = (
+        None  # начало описания из карточки; длинное Авито обрезает на «...»
+    )
+    reserved: bool = False  # «Забронировано»: кто-то уже оформил покупку с доставкой
+    descr: str | None = (
+        None  # полное описание со страницы объявления, если её открывали
+    )
+    seller: str | None = (
+        None  # имя продавца — если карточка его показывает (бывает не у всех)
+    )
+    seller_id: str | None = (
+        None  # id профиля из ссылки /brands/<id>; у WB — «wb» и id продавца
+    )
+    info: str | None = (
+        None  # WB: рейтинг и отзывы товара, рейтинг продавца, остаток — одной строкой
+    )
 
     @property
     def whole_description(self) -> bool:
@@ -56,8 +69,10 @@ NOTE_MAX = 160
 class Verdict:
     kind: str
     note: str
-    match: int | None = None    # насколько подходит под «Что ищу», если оно задано
-    product: str | None = None  # модель товара, как её назвал ИИ: по ней — память о слабых местах
+    match: int | None = None  # насколько подходит под «Что ищу», если оно задано
+    product: str | None = (
+        None  # модель товара, как её назвал ИИ: по ней — память о слабых местах
+    )
 
     @classmethod
     def parse(cls, data: Any, with_match: bool = False) -> "Verdict | None":
@@ -66,7 +81,11 @@ class Verdict:
             return None
         note = " ".join(str(data.get("note") or "").split())[:NOTE_MAX]
         match = data.get("match")
-        if with_match and isinstance(match, (int, float)) and not isinstance(match, bool):
+        if (
+            with_match
+            and isinstance(match, (int, float))
+            and not isinstance(match, bool)
+        ):
             match = max(0, min(100, round(match)))
         else:
             match = None
@@ -79,16 +98,20 @@ class Verdict:
 
 
 PRODUCT_MAX = 60
-CHECKS_MAX = 15   # пунктов в памяти о модели: больше — уже не чек-лист, а простыня
+CHECKS_MAX = 15  # пунктов в памяти о модели: больше — уже не чек-лист, а простыня
 CHECK_MAX = 200
-MODEL_CHECKS = "что проверить у"  # раздел ответа ИИ со слабыми местами модели — он и идёт в память
+MODEL_CHECKS = (
+    "что проверить у"  # раздел ответа ИИ со слабыми местами модели — он и идёт в память
+)
 
 
 def clean_product(name: Any) -> str | None:
     """Название модели из ответа ИИ: одной строкой, без кавычек; пусто или не строка — модели нет."""
     if not isinstance(name, str):
         return None
-    name = " ".join(name.replace("«", "").replace("»", "").replace('"', "").split())[:PRODUCT_MAX]
+    name = " ".join(name.replace("«", "").replace("»", "").replace('"', "").split())[
+        :PRODUCT_MAX
+    ]
     return name or None
 
 
@@ -136,10 +159,10 @@ class Change:
     item: Listing
     old_price: int | None = None
     matched: tuple[str, ...] = ()  # найденные ключевые слова
-    bait: tuple[str, ...] = ()     # признаки перекупа — показываем в уведомлении
+    bait: tuple[str, ...] = ()  # признаки перекупа — показываем в уведомлении
     history: tuple[int, ...] = ()  # цены объявления, от первой увиденной к текущей
-    median: int | None = None      # медиана цен выдачи, если она что-то значит
-    ai: Verdict | None = None      # вердикт ИИ, если он подключён
+    median: int | None = None  # медиана цен выдачи, если она что-то значит
+    ai: Verdict | None = None  # вердикт ИИ, если он подключён
 
 
 def _parts(raw: str, hosts: frozenset[str]):
@@ -147,7 +170,10 @@ def _parts(raw: str, hosts: frozenset[str]):
         parts = urlsplit(raw.strip())
     except ValueError:
         return None
-    if parts.scheme not in ("http", "https") or (parts.hostname or "").lower() not in hosts:
+    if (
+        parts.scheme not in ("http", "https")
+        or (parts.hostname or "").lower() not in hosts
+    ):
         return None
     return parts
 
@@ -178,8 +204,11 @@ def avito_url(raw: str) -> str | None:
     path = parts.path.rstrip("/")
     if not path or _ITEM_PATH.search(path):
         return None
-    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-             if k not in _DROP_PARAMS and not k.startswith("utm_")]
+    query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if k not in _DROP_PARAMS and not k.startswith("utm_")
+    ]
     query.append(("s", "104"))
     return urlunsplit(("https", "www.avito.ru", path, urlencode(query), ""))
 
@@ -202,10 +231,15 @@ def wb_url(raw: str) -> str | None:
     item = _WB_ITEM.match(path)
     if item:
         return f"https://www.wildberries.ru/catalog/{item.group(1)}/detail.aspx"
-    if not path.startswith("/catalog/") or (_WB_NUMBERED.match(path) and path != WB_SEARCH):
+    if not path.startswith("/catalog/") or (
+        _WB_NUMBERED.match(path) and path != WB_SEARCH
+    ):
         return None
-    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-             if k not in _WB_DROP and not k.startswith("utm_")]
+    query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if k not in _WB_DROP and not k.startswith("utm_")
+    ]
     if path == WB_SEARCH and not dict(query).get("search", "").strip():
         return None
     if dict(query).get("sort", "popular") in ("", "popular"):
@@ -224,7 +258,9 @@ def priced_url(url: str, lo: int | None, hi: int | None) -> str:
     """
     if lo is None and hi is None:
         return url
-    if (parts := _parts(url, WB_HOSTS)) is not None and not _WB_ITEM.match(parts.path.rstrip("/")):
+    if (parts := _parts(url, WB_HOSTS)) is not None and not _WB_ITEM.match(
+        parts.path.rstrip("/")
+    ):
         if hi is None:
             return url  # без потолка — новинки, как раньше: у WB фильтр цены требует обе границы
         query = parse_qsl(parts.query, keep_blank_values=True)
@@ -233,7 +269,9 @@ def priced_url(url: str, lo: int | None, hi: int | None) -> str:
         # Рубль запаса с каждой стороны: цену WB бот округляет до рублей, а точный диапазон — его собственный фильтр
         query.append(("priceU", f"{max((lo or 0) - 1, 0) * 100};{(hi + 1) * 100}"))
         return urlunsplit(parts._replace(query=urlencode(query)))
-    if (parts := _parts(url, AVITO_HOSTS)) is not None and not _ITEM_PATH.search(parts.path.rstrip("/")):
+    if (parts := _parts(url, AVITO_HOSTS)) is not None and not _ITEM_PATH.search(
+        parts.path.rstrip("/")
+    ):
         query = parse_qsl(parts.query, keep_blank_values=True)
         if any(k in ("pmin", "pmax") for k, _ in query):
             return url
@@ -251,35 +289,47 @@ def search_url(raw: str) -> str | None:
 
 
 QUERY_MAX = 100
-NAME_MAX = 60    # название поиска
-WISH_MAX = 300   # «Что ищу» своими словами
+NAME_MAX = 60  # название поиска
+WISH_MAX = 300  # «Что ищу» своими словами
 
 
 @dataclass(frozen=True)
 class Request:
     """Просьба своими словами, разобранная ИИ: запрос для сайта, название поиска, пожелание (его ИИ сверит с каждым
     объявлением) и цена, если её назвали."""
+
     query: str
     name: str | None = None
     wish: str | None = None
     price_min: int | None = None
     price_max: int | None = None
-    wish_lost: int = 0   # знаков «Что ищу» не влезло в WISH_MAX: об этом предупреждаем, а не режем молча
+    wish_lost: int = 0  # знаков «Что ищу» не влезло в WISH_MAX: об этом предупреждаем, а не режем молча
 
     @classmethod
     def parse(cls, data: Any) -> "Request | None":
         """Из ответа модели; без запроса — None: бот поищет как написано."""
         if not isinstance(data, dict):
             return None
-        query, name, wish = (" ".join(str(data.get(key) or "").split()) for key in ("query", "name", "wish"))
+        query, name, wish = (
+            " ".join(str(data.get(key) or "").split())
+            for key in ("query", "name", "wish")
+        )
         if not query:
             return None
-        lo, hi = (v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
-                  for v in (data.get("price_min"), data.get("price_max")))
+        lo, hi = (
+            v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+            for v in (data.get("price_min"), data.get("price_max"))
+        )
         if lo and hi and lo > hi:
             lo, hi = hi, lo
-        return cls(query[:QUERY_MAX], name[:NAME_MAX] or None, wish[:WISH_MAX] or None, lo, hi,
-                   max(0, len(wish) - WISH_MAX))
+        return cls(
+            query[:QUERY_MAX],
+            name[:NAME_MAX] or None,
+            wish[:WISH_MAX] or None,
+            lo,
+            hi,
+            max(0, len(wish) - WISH_MAX),
+        )
 
 
 def text_search_url(site: str, text: str, avito_city: str) -> str | None:
@@ -288,7 +338,9 @@ def text_search_url(site: str, text: str, avito_city: str) -> str | None:
     if not query:
         return None
     if site == "wb":
-        return wb_url(f"https://www.wildberries.ru{WB_SEARCH}?{urlencode({'search': query})}")
+        return wb_url(
+            f"https://www.wildberries.ru{WB_SEARCH}?{urlencode({'search': query})}"
+        )
     return avito_url(f"https://www.avito.ru/{avito_city}?{urlencode({'q': query})}")
 
 
@@ -311,7 +363,9 @@ _MINUS = ("-", "–", "—", "−")
 # объявления не склеивались в поиске Авито
 _LATIN_TWINS = "abcehkmoptxy"
 # Для сравнения: регистр, ё, двойники и невидимые символы, которыми разбивают слова
-_CANON = str.maketrans(_LATIN_TWINS + "ё", "авсенкмортху" + "е", "\u00ad\u200b\u200c\u200d\u2060\ufeff")
+_CANON = str.maketrans(
+    _LATIN_TWINS + "ё", "авсенкмортху" + "е", "\u00ad\u200b\u200c\u200d\u2060\ufeff"
+)
 
 
 def _canon(text: str) -> str:
@@ -336,7 +390,9 @@ def stored_keywords(raw: str | None) -> list[str]:
 
 def _phrase(phrase: str) -> re.Pattern:
     # Слова целиком (иначе «торг» нашёлся бы и в «без торга»), «*» — любое окончание
-    words = [re.escape(w).replace(r"\*", r"\w*") for w in _canon(phrase.lstrip("-")).split()]
+    words = [
+        re.escape(w).replace(r"\*", r"\w*") for w in _canon(phrase.lstrip("-")).split()
+    ]
     return re.compile(r"(?<!\w)" + r"\s+".join(words) + r"(?!\w)")
 
 
@@ -361,20 +417,31 @@ def needs_page(keywords: list[str], item: Listing) -> bool:
     exclusions = [k for k in keywords if k.startswith("-")]
     if any(check_keywords([k[1:]], item.title, item.snippet) for k in exclusions):
         return False
-    return any(k.startswith("-") for k in keywords) or check_keywords(keywords, item.title, item.snippet) is None
+    return (
+        any(k.startswith("-") for k in keywords)
+        or check_keywords(keywords, item.title, item.snippet) is None
+    )
 
 
 def in_price(price: int | None, lo: int | None, hi: int | None) -> bool:
     """В диапазоне цены поиска. Диапазона нет — подходит любая; есть — объявление без цены не подходит."""
     if lo is None and hi is None:
         return True
-    return price is not None and price > 0 and (lo is None or price >= lo) and (hi is None or price <= hi)
+    return (
+        price is not None
+        and price > 0
+        and (lo is None or price >= lo)
+        and (hi is None or price <= hi)
+    )
 
 
 # Число с тысячами через пробел («10 000») или дробное («1,5»), перед ним «от»/«до», после — «к», «тыс», «т»
 # и валюта («р», «руб», «₽»). Сразу за числом не должно быть цифры: иначе «20000р» откатилось бы до «2000»
-_PRICE = re.compile(r"(?:\b(от|до))?\s*(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(млн\w*|тыс\w*|тр|т|к|k)?"
-                    r"\s*(?:руб\w*|р\b\.?|₽)?(?![\dа-яёa-z])", re.IGNORECASE)
+_PRICE = re.compile(
+    r"(?:\b(от|до))?\s*(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(млн\w*|тыс\w*|тр|т|к|k)?"
+    r"\s*(?:руб\w*|р\b\.?|₽)?(?![\dа-яёa-z])",
+    re.IGNORECASE,
+)
 
 
 def _price_multiplier(value: float, marker: str | None) -> float:
@@ -389,15 +456,34 @@ def _price_multiplier(value: float, marker: str | None) -> float:
 def parse_price(text: str) -> tuple[int | None, int | None]:
     """«10 000 – 20 000», «от 15к», «до 20 тыс», «10-20к» → (от, до); None — без этой границы.
     Одно число без «от» и «до» — потолок."""
-    parts = [(word, float(num.replace(" ", "").replace("\u00a0", "").replace(",", ".")), mult)
-             for word, num, mult in _PRICE.findall(text.lower())]
+    parts = [
+        (
+            word,
+            float(num.replace(" ", "").replace("\u00a0", "").replace(",", ".")),
+            mult,
+        )
+        for word, num, mult in _PRICE.findall(text.lower())
+    ]
     if not parts:
         return None, None
     last_marker = parts[-1][2]
-    values = [(word, round(_price_multiplier(n, mult) if mult else (
-        _price_multiplier(n, last_marker) if last_marker and last_marker.casefold().startswith("млн")
-        else n * 1000 if last_marker and n < 100 else n)))
-              for word, n, mult in parts]
+    values = [
+        (
+            word,
+            round(
+                _price_multiplier(n, mult)
+                if mult
+                else (
+                    _price_multiplier(n, last_marker)
+                    if last_marker and last_marker.casefold().startswith("млн")
+                    else n * 1000
+                    if last_marker and n < 100
+                    else n
+                )
+            ),
+        )
+        for word, n, mult in parts
+    ]
     lo = next((v for word, v in values if word == "от"), None)
     hi = next((v for word, v in values if word == "до"), None)
     bare = [v for word, v in values if not word]
@@ -421,8 +507,12 @@ def price_text(lo: int | None, hi: int | None) -> str:
 
 
 _DISTANCE = re.compile(r"^\d+([,.]\d+)?\s*(км|м)\b", re.IGNORECASE)
-_HOUSE_NUMBER = re.compile(r"(?:,\s*(?:д\.?|дом)\s*\d+[\w/-]*|,\s*\d+[\w/-]*)\s*$", re.IGNORECASE)
-_WALK_TIME = re.compile(r"\b\d+\s*(?:мин(?:ут(?:а|ы)?)?\.?|ч(?:ас(?:а|ов)?)?\.?)\s*$", re.IGNORECASE)
+_HOUSE_NUMBER = re.compile(
+    r"(?:,\s*(?:д\.?|дом)\s*\d+[\w/-]*|,\s*\d+[\w/-]*)\s*$", re.IGNORECASE
+)
+_WALK_TIME = re.compile(
+    r"\b\d+\s*(?:мин(?:ут(?:а|ы)?)?\.?|ч(?:ас(?:а|ов)?)?\.?)\s*$", re.IGNORECASE
+)
 
 
 def street_address(place: str | None) -> str | None:
@@ -457,8 +547,10 @@ def seller_label(item: Listing) -> str:
     return street_address(item.place) or f"продавец «{item.title[:40]}»"
 
 
-SHOP_LISTINGS = 3  # столько объявлений одного продавца на первой странице — магазин или перекуп
-MASKED_WORDS = 2   # столько слов с латиницей внутри русских — маскировка, живой человек так не печатает
+SHOP_LISTINGS = (
+    3  # столько объявлений одного продавца на первой странице — магазин или перекуп
+)
+MASKED_WORDS = 2  # столько слов с латиницей внутри русских — маскировка, живой человек так не печатает
 _WORD = re.compile(r"[^\W\d_]+")
 
 
@@ -466,7 +558,9 @@ def masked_words(text: str | None) -> int:
     """Сколько слов, где русские буквы вперемешку с латинскими двойниками («Пpoдаю», «mасвоok»)."""
     count = 0
     for word in _WORD.findall((text or "").lower()):
-        if any("а" <= ch <= "я" or ch == "ё" for ch in word) and any(ch in _LATIN_TWINS for ch in word):
+        if any("а" <= ch <= "я" or ch == "ё" for ch in word) and any(
+            ch in _LATIN_TWINS for ch in word
+        ):
             count += 1
     return count
 
@@ -483,8 +577,13 @@ def bait_signs(item: Listing, counts: Counter[str]) -> tuple[str, ...]:
     signs = []
     same = max((counts[k] for k in seller_keys(item)), default=0)
     if same >= SHOP_LISTINGS:
-        signs.append(f"{same} {plural(same, 'объявление', 'объявления', 'объявлений')} продавца в выдаче")
-    if masked_words(" ".join(filter(None, (item.title, item.snippet, item.descr)))) >= MASKED_WORDS:
+        signs.append(
+            f"{same} {plural(same, 'объявление', 'объявления', 'объявлений')} продавца в выдаче"
+        )
+    if (
+        masked_words(" ".join(filter(None, (item.title, item.snippet, item.descr))))
+        >= MASKED_WORDS
+    ):
         signs.append("текст замаскирован латиницей")
     return tuple(signs)
 
@@ -493,8 +592,10 @@ def seller_counts(listings: list[Listing]) -> Counter[str]:
     return Counter(key for item in listings for key in seller_keys(item))
 
 
-MEDIAN_MIN = 8    # меньше объявлений с ценой — медиана ничего не значит
-SPREAD_MAX = 0.8  # разброс середины выдачи (Q3 − Q1) к медиане; больше — в поиске разные товары
+MEDIAN_MIN = 8  # меньше объявлений с ценой — медиана ничего не значит
+SPREAD_MAX = (
+    0.8  # разброс середины выдачи (Q3 − Q1) к медиане; больше — в поиске разные товары
+)
 GOOD_DEAL = 0.15  # на столько дешевле медианы — «хорошая цена»
 
 
@@ -524,7 +625,7 @@ def rub(value: int | None) -> str:
 
 DESCR_SHOWN = 1500  # описание в уведомлении — сворачиваемой цитатой, но не простынёй
 MATCHED_SHOWN = 5
-PRICE_STEPS = 3     # сколько прежних цен показывать в 📉
+PRICE_STEPS = 3  # сколько прежних цен показывать в 📉
 
 
 def short(text: str, limit: int) -> str:
@@ -535,9 +636,13 @@ def short(text: str, limit: int) -> str:
 def price_chain(change: Change) -> list[int]:
     """Прежние цены объявления, от старой к новой; последняя — та, с которой оно подешевело."""
     chain = [p for p in change.history if p is not None]
-    if chain and chain[-1] == change.item.price:  # история пишется вместе с текущей ценой
+    if (
+        chain and chain[-1] == change.item.price
+    ):  # история пишется вместе с текущей ценой
         chain.pop()
-    if not chain or chain[-1] != change.old_price:  # объявление видели до того, как начали вести историю
+    if (
+        not chain or chain[-1] != change.old_price
+    ):  # объявление видели до того, как начали вести историю
         chain.append(change.old_price)
     return [p for n, p in enumerate(chain) if n == 0 or p != chain[n - 1]]
 
@@ -550,7 +655,9 @@ def deal_percent(change: Change) -> int | None:
     return round((median - price) * 100 / median)
 
 
-_AGO = re.compile(r"^(\d+)\s+(минут[ауы]?|час(?:а|ов)?|день|дня|дней|недел[юиь])\s+назад$")
+_AGO = re.compile(
+    r"^(\d+)\s+(минут[ауы]?|час(?:а|ов)?|день|дня|дней|недел[юиь])\s+назад$"
+)
 _AGO_UNITS = (("мин", 60), ("час", 3600), ("нед", 7 * 86400), ("д", 86400))
 
 
@@ -565,4 +672,8 @@ def posted_at(date: str | None, now: float) -> float | None:
 
 def seller_name(item: Listing) -> str | None:
     """Имя продавца, если оно что-то говорит человеку."""
-    return item.seller if item.seller and item.seller.strip().lower() not in _FACELESS else None
+    return (
+        item.seller
+        if item.seller and item.seller.strip().lower() not in _FACELESS
+        else None
+    )

@@ -1,4 +1,5 @@
 """Сайты, за которыми следит бот: один браузер на заход по всем поискам, у каждого сайта — свой разбор."""
+
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
@@ -11,9 +12,11 @@ from app.wb import WB
 
 
 class Site(Protocol):
-    site: str               # ключ из logic.SITES
-    has_descriptions: bool  # описание целиком — только на странице объявления, её открываем ради слов
-    resellers: bool         # искать перекупов: много объявлений одного продавца в выдаче
+    site: str  # ключ из logic.SITES
+    has_descriptions: (
+        bool  # описание целиком — только на странице объявления, её открываем ради слов
+    )
+    resellers: bool  # искать перекупов: много объявлений одного продавца в выдаче
 
     async def search(self, url: str) -> tuple[str, int | None, list[Listing]]: ...
 

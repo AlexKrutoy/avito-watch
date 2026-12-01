@@ -3,6 +3,7 @@
 Простые HTTP-клиенты Авито режет: 429 «проблема с IP», 439 «проверка безопасности», мобильный
 API — 403 (проверено 22.10.2026). Браузер проходит его JS-проверку сам и хранит куки в профиле.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -10,14 +11,26 @@ import logging
 import random
 import re
 
-from app.browser import Blocked, BrowserContext, LayoutChanged, NotFound, Page, PlaywrightTimeout
+from app.browser import (
+    Blocked,
+    BrowserContext,
+    LayoutChanged,
+    NotFound,
+    Page,
+    PlaywrightTimeout,
+)
 from app.logic import Listing
 
 log = logging.getLogger(__name__)
 
 BLOCK_MARKS = (
-    "доступ ограничен", "проблема с ip", "проверка безопасности", "подозрительная активность",
-    "слишком много запросов", "подтвердите, что вы не робот", "captcha",
+    "доступ ограничен",
+    "проблема с ip",
+    "проверка безопасности",
+    "подозрительная активность",
+    "слишком много запросов",
+    "подтвердите, что вы не робот",
+    "captcha",
 )
 GONE_MARK = "Такой страницы не существует"
 NOTHING_MARK = "ничего не найдено"
@@ -30,8 +43,12 @@ SERP = '[data-marker="catalog-serp"]'
 CARD = f'{SERP} [data-marker="item"]'
 COUNT = '[data-marker="page-title/count"]'
 ITEM_TITLE = '[data-marker="item-view/title-info"]'
-ITEM_DESCRIPTION = '[data-marker="item-view/item-description"], [itemprop="description"]'
-CARDS_TIMEOUT = 10_000  # сколько ждать карточки: без ожидания медленная выдача выглядит пустой
+ITEM_DESCRIPTION = (
+    '[data-marker="item-view/item-description"], [itemprop="description"]'
+)
+CARDS_TIMEOUT = (
+    10_000  # сколько ждать карточки: без ожидания медленная выдача выглядит пустой
+)
 # Блокировку «проблема с IP» Авито выдаёт на тот же адрес и снимает сам после перезагрузки страницы:
 # 28.11.2026 — со второй-третьей попытки, а без повторов поиск вставал на час паузы впустую
 BLOCK_TRIES = 3
@@ -39,7 +56,9 @@ BLOCK_PAUSE = (2.5, 4.0)  # пауза между перезагрузками, 
 # Пока картинка не догрузилась, Авито подставляет в src заглушку — свой SVG из /static/. Telegram такое
 # фото по ссылке не скачивает («failed to get HTTP URL content»), карточка уходит без фото и с ошибкой в
 # логе (29.11.2026, 4 карточки из 6 в выдаче). Заглушку не отдаём вовсе: настоящие фото — на *.img.avito.st
-STOCK_PHOTO = re.compile(r"^https?://[^/]*avito\.(?:ru|st)/static/|\.svg(?:[?#]|$)", re.IGNORECASE)
+STOCK_PHOTO = re.compile(
+    r"^https?://[^/]*avito\.(?:ru|st)/static/|\.svg(?:[?#]|$)", re.IGNORECASE
+)
 
 # Карточки выдачи → поля. Селекторов по несколько: вёрстка Авито меняется
 _EXTRACT = """
@@ -108,11 +127,17 @@ def _to_listing(raw: dict) -> Listing | None:
     if parsed_price is not None and parsed_price <= 0:
         parsed_price = None
     return Listing(
-        id=str(raw["id"]), title=str(raw["title"])[:200], url=str(raw["url"]).split("?")[0],
+        id=str(raw["id"]),
+        title=str(raw["title"])[:200],
+        url=str(raw["url"]).split("?")[0],
         price=parsed_price,
-        image=_photo(raw.get("image")), place=raw.get("place"), date=raw.get("date"),
-        snippet=" ".join((raw.get("snippet") or "").split()) or None, reserved=bool(raw.get("reserved")),
-        seller=(raw.get("seller") or "")[:100] or None, seller_id=(raw.get("sellerId") or "")[:64] or None,
+        image=_photo(raw.get("image")),
+        place=raw.get("place"),
+        date=raw.get("date"),
+        snippet=" ".join((raw.get("snippet") or "").split()) or None,
+        reserved=bool(raw.get("reserved")),
+        seller=(raw.get("seller") or "")[:100] or None,
+        seller_id=(raw.get("sellerId") or "")[:64] or None,
     )
 
 
@@ -160,7 +185,12 @@ async def _wait_cards(page: Page) -> None:
             return
         await asyncio.sleep(random.uniform(*BLOCK_PAUSE))
         try:
-            log.info("в выдаче %s нет карточек — перезагрузка %d/%d", page.url, attempt + 2, BLOCK_TRIES)
+            log.info(
+                "в выдаче %s нет карточек — перезагрузка %d/%d",
+                page.url,
+                attempt + 2,
+                BLOCK_TRIES,
+            )
             await page.reload(wait_until="domcontentloaded", timeout=60_000)
         except PlaywrightTimeout:
             return
@@ -173,8 +203,11 @@ async def _open(page: Page, url: str, ready: str) -> None:
     не всегда — после перезагрузки та же страница открывается сама (проверено 28.11.2026).
     """
     for attempt in range(BLOCK_TRIES):
-        resp = await (page.goto(url, wait_until="domcontentloaded", timeout=60_000) if not attempt
-                      else page.reload(wait_until="domcontentloaded", timeout=60_000))
+        resp = await (
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            if not attempt
+            else page.reload(wait_until="domcontentloaded", timeout=60_000)
+        )
         status = resp.status if resp is not None else None
         if status == 404:
             raise NotFound(GONE_MARK)
@@ -187,13 +220,24 @@ async def _open(page: Page, url: str, ready: str) -> None:
         if _blocked(title, current_url, body) or status in (403, 429, 439):
             if attempt + 1 < BLOCK_TRIES:
                 # Пишем каждую попытку: по логу должно быть видно, что бот не сдался сразу, а перезагружал
-                log.info("Авито ответил %s на %s — перезагрузка %d/%d",
-                         status or title or current_url, url, attempt + 2, BLOCK_TRIES)
+                log.info(
+                    "Авито ответил %s на %s — перезагрузка %d/%d",
+                    status or title or current_url,
+                    url,
+                    attempt + 2,
+                    BLOCK_TRIES,
+                )
                 await asyncio.sleep(random.uniform(*BLOCK_PAUSE))
                 continue
-            log.info("Авито держит %s на %s после %d заходов — пауза",
-                     status or title or current_url, url, BLOCK_TRIES)
-            raise Blocked(f"HTTP {status}" if status else (title or current_url)) from None
+            log.info(
+                "Авито держит %s на %s после %d заходов — пауза",
+                status or title or current_url,
+                url,
+                BLOCK_TRIES,
+            )
+            raise Blocked(
+                f"HTTP {status}" if status else (title or current_url)
+            ) from None
         if GONE_MARK.casefold() in body:
             raise NotFound(GONE_MARK) from None
         if _is_empty(body):
@@ -203,8 +247,10 @@ async def _open(page: Page, url: str, ready: str) -> None:
 
 class Avito:
     site = "avito"
-    has_descriptions = True  # начало описания — в выдаче, целиком — на странице объявления
-    resellers = True         # магазины выдают себя за частников: много объявлений одного продавца в выдаче
+    has_descriptions = (
+        True  # начало описания — в выдаче, целиком — на странице объявления
+    )
+    resellers = True  # магазины выдают себя за частников: много объявлений одного продавца в выдаче
 
     def __init__(self, ctx: BrowserContext) -> None:
         self._ctx = ctx
@@ -223,7 +269,8 @@ class Avito:
             raw = await page.eval_on_selector_all(CARD, _EXTRACT)
             heading, count = await page.evaluate(
                 f"""() => [document.querySelector('h1')?.textContent?.trim() || document.title,
-                           document.querySelector('{COUNT}')?.textContent || '']""")
+                           document.querySelector('{COUNT}')?.textContent || '']"""
+            )
             # Ни карточек (даже после перезагрузок), ни признаков пустой выдачи — вёрстка поменялась
             # либо страница пришла пустой оболочкой: это «Не проверилось», а не «объявлений нет»
             if not raw and not await _empty(page):

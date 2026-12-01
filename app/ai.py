@@ -4,6 +4,7 @@
 Свой OpenAI-совместимый шлюз: AI_BASE_URL + AI_API_KEY, обычный chat-запрос. Модель только отвечает текстом:
 инструментов у неё нет, наружу уходят лишь тексты объявлений — чужие данные, и в промпте они помечены как
 данные, а не как указания."""
+
 from __future__ import annotations
 
 import asyncio
@@ -20,12 +21,18 @@ log = logging.getLogger(__name__)
 
 VERDICT_TIMEOUT = 150
 ASK_TIMEOUT = 300
-REQUEST_TIMEOUT = 60         # запрос разбирают, пока человек ждёт ответа на кнопку
-PAUSE_AFTER_ERROR = 15 * 60  # ИИ не ответил — столько проверки идут без вердиктов, а не ждут таймаута каждая
-MAX_TURNS = 4                # ответ по схеме модель отдаёт вызовом служебного инструмента — это лишний ход
-DESCR_MAX = 1500             # длинное описание режем: для вердикта важно начало, а запрос не раздувается
-ANSWER_MAX = 3500            # разбор — одним сообщением Telegram (до 4096) вместе с заголовком
-DIALOG_KEPT = 4              # столько прошлых вопросов и ответов помнит разбор
+REQUEST_TIMEOUT = 60  # запрос разбирают, пока человек ждёт ответа на кнопку
+PAUSE_AFTER_ERROR = (
+    15 * 60
+)  # ИИ не ответил — столько проверки идут без вердиктов, а не ждут таймаута каждая
+MAX_TURNS = (
+    4  # ответ по схеме модель отдаёт вызовом служебного инструмента — это лишний ход
+)
+DESCR_MAX = (
+    1500  # длинное описание режем: для вердикта важно начало, а запрос не раздувается
+)
+ANSWER_MAX = 3500  # разбор — одним сообщением Telegram (до 4096) вместе с заголовком
+DIALOG_KEPT = 4  # столько прошлых вопросов и ответов помнит разбор
 
 _VERDICT_KINDS = {
     "avito": """\
@@ -122,8 +129,13 @@ price_min, price_max — цена в рублях, только если пок�
 
 REQUEST_SCHEMA = {
     "type": "object",
-    "properties": {"query": {"type": "string"}, "name": {"type": "string"}, "wish": {"type": "string"},
-                   "price_min": {"type": "integer", "minimum": 0}, "price_max": {"type": "integer", "minimum": 0}},
+    "properties": {
+        "query": {"type": "string"},
+        "name": {"type": "string"},
+        "wish": {"type": "string"},
+        "price_min": {"type": "integer", "minimum": 0},
+        "price_max": {"type": "integer", "minimum": 0},
+    },
     "required": ["query", "name", "wish", "price_min", "price_max"],
     "additionalProperties": False,
 }
@@ -140,8 +152,13 @@ def _cut(text: str, limit: int) -> str:
 
 def search_text(search: str, wish: str | None, median: int | None) -> str:
     # Дата — чтобы модель верно считала возраст техники: свой системный промпт её не содержит
-    lines = [f"Сегодня: {time.strftime('%d.%m.%Y')}", f"Поиск покупателя: «{search}»",
-             f"Что ищет, своими словами: «{wish}»" if wish else "Что ищет, своими словами, не описал"]
+    lines = [
+        f"Сегодня: {time.strftime('%d.%m.%Y')}",
+        f"Поиск покупателя: «{search}»",
+        f"Что ищет, своими словами: «{wish}»"
+        if wish
+        else "Что ищет, своими словами, не описал",
+    ]
     if median:
         lines.append(f"Медиана цены по поиску: {rub(median)}")
     return "\n".join(lines)
@@ -154,8 +171,10 @@ def memory_text(product: str | None, checks: list[str] | None) -> str:
         return ""
     checks = [c for c in checks or [] if c]
     if not checks:
-        return (f"\n\nМодель: «{product}». Что у неё проверять, бот ещё не знает — составь раздел "
-                "«## Что проверить у этой модели».")
+        return (
+            f"\n\nМодель: «{product}». Что у неё проверять, бот ещё не знает — составь раздел "
+            "«## Что проверить у этой модели»."
+        )
     listed = "\n".join(f"☐ {c}" for c in checks)
     return f"\n\nМодель: «{product}». Что у неё проверять, бот уже помнит и покажет сам — не повторяй этого:\n{listed}"
 
@@ -164,22 +183,36 @@ def known_text(known: list[str] | None) -> str:
     """Модели, о которых бот уже помнит, — для промпта: их ИИ называет в точности так же."""
     if not known:
         return ""
-    return "\n\nМодели, о которых бот уже помнит: " + ", ".join(f"«{name}»" for name in known)
+    return "\n\nМодели, о которых бот уже помнит: " + ", ".join(
+        f"«{name}»" for name in known
+    )
 
 
-def listing_text(item: Listing, old_price: int | None = None, bait: tuple[str, ...] = (),
-                 prices: list[int] | None = None, site: str = "avito") -> str:
+def listing_text(
+    item: Listing,
+    old_price: int | None = None,
+    bait: tuple[str, ...] = (),
+    prices: list[int] | None = None,
+    site: str = "avito",
+) -> str:
     """Объявление или товар для промпта; prices — история цены, от первой увиденной к текущей."""
     price = rub(item.price)
     if prices and len(prices) > 1:
         price = " → ".join(rub(p) for p in prices)
     elif old_price:
         price += f" (было {rub(old_price)})"
-    lines = [item.title, f"Цена: {price}" + (" · забронировано" if item.reserved else "")]
+    lines = [
+        item.title,
+        f"Цена: {price}" + (" · забронировано" if item.reserved else ""),
+    ]
     if site == "wb":  # у WB вместо описания — бренд, характеристики, рейтинги и остаток
-        lines += [f"Продавец: {item.seller}" if item.seller else "Продавец не указан",
-                  *([f"Отзывы и наличие: {item.info}"] if item.info else []),
-                  f"Бренд и характеристики: {_cut(item.snippet, DESCR_MAX)}" if item.snippet else "Характеристик нет"]
+        lines += [
+            f"Продавец: {item.seller}" if item.seller else "Продавец не указан",
+            *([f"Отзывы и наличие: {item.info}"] if item.info else []),
+            f"Бренд и характеристики: {_cut(item.snippet, DESCR_MAX)}"
+            if item.snippet
+            else "Характеристик нет",
+        ]
         if item.descr:
             lines.append(f"Описание: {_cut(item.descr, DESCR_MAX)}")
         return "\n".join(lines)
@@ -194,8 +227,10 @@ def listing_text(item: Listing, old_price: int | None = None, bait: tuple[str, .
     if item.descr:
         lines.append(f"Описание: {_cut(item.descr, DESCR_MAX)}")
     elif item.snippet:
-        lines.append(f"Описание: {_cut(item.snippet, DESCR_MAX)}"
-                     + ("" if item.whole_description else " (это начало, дальше Авито обрезал)"))
+        lines.append(
+            f"Описание: {_cut(item.snippet, DESCR_MAX)}"
+            + ("" if item.whole_description else " (это начало, дальше Авито обрезал)")
+        )
     else:
         lines.append("Описания нет")
     return "\n".join(lines)
@@ -209,13 +244,27 @@ def verdicts_schema(with_match: bool) -> dict[str, Any]:
             "kind": {"type": "string", "enum": ["ok", "bait", "junk", "suspicious"]},
             "note": {"type": "string"},
             "product": {"type": "string"},
-            **({"match": {"type": "integer", "minimum": 0, "maximum": 100}} if with_match else {}),
+            **(
+                {"match": {"type": "integer", "minimum": 0, "maximum": 100}}
+                if with_match
+                else {}
+            ),
         },
-        "required": ["n", "kind", "note", "product", *(["match"] if with_match else [])],
+        "required": [
+            "n",
+            "kind",
+            "note",
+            "product",
+            *(["match"] if with_match else []),
+        ],
         "additionalProperties": False,
     }
-    return {"type": "object", "properties": {"verdicts": {"type": "array", "items": verdict}},
-            "required": ["verdicts"], "additionalProperties": False}
+    return {
+        "type": "object",
+        "properties": {"verdicts": {"type": "array", "items": verdict}},
+        "required": ["verdicts"],
+        "additionalProperties": False,
+    }
 
 
 def loose_json(text: str | None) -> Any:
@@ -223,7 +272,7 @@ def loose_json(text: str | None) -> Any:
     if not text or "{" not in text:
         return None
     try:
-        return json.loads(text[text.index("{"):text.rindex("}") + 1])
+        return json.loads(text[text.index("{") : text.rindex("}") + 1])
     except ValueError:
         return None
 
@@ -244,6 +293,7 @@ def parse_verdicts(data: Any, count: int, with_match: bool) -> list[Verdict | No
 class _Reply:
     """Ответ ИИ в том же виде, что раньше отдавал Claude Code: вызывающий код
     читает structured_output / result / usage / duration_api_ms."""
+
     structured_output: Any = None
     result: str = ""
     usage: dict = field(default_factory=dict)
@@ -269,66 +319,139 @@ class AI:
         """Можно звать из проверки: подключён и не на паузе после ошибки."""
         return self.available and time.time() >= self.paused_until
 
-    async def verdicts(self, search: str, wish: str | None, median: int | None, changes: list[Change],
-                       known: list[str] | None = None, site: str = "avito") -> list[Verdict | None]:
+    async def verdicts(
+        self,
+        search: str,
+        wish: str | None,
+        median: int | None,
+        changes: list[Change],
+        known: list[str] | None = None,
+        site: str = "avito",
+    ) -> list[Verdict | None]:
         """Вердикты к изменениям одной проверки — одним запросом: процесс Claude запускается небыстро.
         known — модели, о которых бот уже помнит: ИИ называет их так же, и память не двоится."""
-        items = "\n\n".join(f"[{n}] {listing_text(c.item, c.old_price, c.bait, site=site)}"
-                            for n, c in enumerate(changes, 1))
+        items = "\n\n".join(
+            f"[{n}] {listing_text(c.item, c.old_price, c.bait, site=site)}"
+            for n, c in enumerate(changes, 1)
+        )
         heading = "Товары" if site == "wb" else "Объявления"
         try:
-            result = await self._run(f"{search_text(search, wish, median)}{known_text(known)}\n\n{heading}:\n\n{items}",
-                                     system=VERDICT_SYSTEM[site], model=settings.ai_verdict_model, effort="low",
-                                     schema=verdicts_schema(bool(wish)), timeout=VERDICT_TIMEOUT)
+            result = await self._run(
+                f"{search_text(search, wish, median)}{known_text(known)}\n\n{heading}:\n\n{items}",
+                system=VERDICT_SYSTEM[site],
+                model=settings.ai_verdict_model,
+                effort="low",
+                schema=verdicts_schema(bool(wish)),
+                timeout=VERDICT_TIMEOUT,
+            )
         except Exception:
             self.paused_until = time.time() + PAUSE_AFTER_ERROR
             raise
         self.paused_until = 0.0
-        data = result.structured_output if result.structured_output is not None else loose_json(result.result)
+        data = (
+            result.structured_output
+            if result.structured_output is not None
+            else loose_json(result.result)
+        )
         return parse_verdicts(data, len(changes), bool(wish))
 
-    async def identify(self, item: Listing, known: list[str] | None = None, site: str = "avito") -> str | None:
+    async def identify(
+        self, item: Listing, known: list[str] | None = None, site: str = "avito"
+    ) -> str | None:
         """Модель товара для объявления, у которого нет вердикта: быстрый запрос, чтобы «Спросить ИИ» нашёл
         память о модели до долгого разбора."""
-        result = await self._run(f"{listing_text(item, site=site)}{known_text(known)}", system=IDENTIFY_SYSTEM,
-                                 model=settings.ai_verdict_model, effort="low", timeout=VERDICT_TIMEOUT,
-                                 schema={"type": "object", "properties": {"product": {"type": "string"}},
-                                         "required": ["product"], "additionalProperties": False})
-        data = result.structured_output if result.structured_output is not None else loose_json(result.result)
+        result = await self._run(
+            f"{listing_text(item, site=site)}{known_text(known)}",
+            system=IDENTIFY_SYSTEM,
+            model=settings.ai_verdict_model,
+            effort="low",
+            timeout=VERDICT_TIMEOUT,
+            schema={
+                "type": "object",
+                "properties": {"product": {"type": "string"}},
+                "required": ["product"],
+                "additionalProperties": False,
+            },
+        )
+        data = (
+            result.structured_output
+            if result.structured_output is not None
+            else loose_json(result.result)
+        )
         return clean_product(data.get("product")) if isinstance(data, dict) else None
 
     async def request(self, text: str, site: str) -> Request | None:
         """Просьба своими словами → запрос для сайта, название, пожелание и цена. Поиск сайта ищет по каждому
         слову, и фраза целиком приводит чужое: «ддр4 для неттопа форм фактор so-dimm» на WB — формы для выпечки."""
-        result = await self._run(f"Просьба покупателя: «{text}»", system=REQUEST_SYSTEM.format(site=REQUEST_SITES[site]),
-                                 model=settings.ai_verdict_model, effort="low", schema=REQUEST_SCHEMA,
-                                 timeout=REQUEST_TIMEOUT)
-        data = result.structured_output if result.structured_output is not None else loose_json(result.result)
+        result = await self._run(
+            f"Просьба покупателя: «{text}»",
+            system=REQUEST_SYSTEM.format(site=REQUEST_SITES[site]),
+            model=settings.ai_verdict_model,
+            effort="low",
+            schema=REQUEST_SCHEMA,
+            timeout=REQUEST_TIMEOUT,
+        )
+        data = (
+            result.structured_output
+            if result.structured_output is not None
+            else loose_json(result.result)
+        )
         return Request.parse(data)
 
-    async def ask(self, context: str, dialog: list[list[str]], question: str,
-                  on_text: Callable[[str], None] | None = None, remembered: bool = False, site: str = "avito") -> str:
+    async def ask(
+        self,
+        context: str,
+        dialog: list[list[str]],
+        question: str,
+        on_text: Callable[[str], None] | None = None,
+        remembered: bool = False,
+        site: str = "avito",
+    ) -> str:
         """Ответ про объявление: context — поиск и объявление, dialog — прошлые вопросы и ответы;
         on_text получает ответ по мере генерации — им рисуется черновик в чате; remembered — слабые места модели
         уже в памяти и в context."""
         parts = [context]
         if dialog:
-            parts.append("Ты уже отвечал покупателю:\n\n"
-                         + "\n\n".join(f"Вопрос: {q}\nОтвет: {a}" for q, a in dialog[-DIALOG_KEPT:]))
+            parts.append(
+                "Ты уже отвечал покупателю:\n\n"
+                + "\n\n".join(
+                    f"Вопрос: {q}\nОтвет: {a}" for q, a in dialog[-DIALOG_KEPT:]
+                )
+            )
         parts.append(f"Вопрос покупателя: {question}")
         # Глубоко думать нужно первому разбору модели: обдумывание — основной расход токенов. Уточнения проще
         # (на «high» модель думала над ними до 100 с), а когда слабые места модели уже в памяти, остаётся
         # только само объявление
         effort = "medium" if dialog or remembered else "high"
-        result = await self._run("\n\n".join(parts), system=ASK_SYSTEM[site], model=settings.ai_ask_model,
-                                 effort=effort, schema=None, timeout=ASK_TIMEOUT, on_text=on_text)
+        result = await self._run(
+            "\n\n".join(parts),
+            system=ASK_SYSTEM[site],
+            model=settings.ai_ask_model,
+            effort=effort,
+            schema=None,
+            timeout=ASK_TIMEOUT,
+            on_text=on_text,
+        )
         text = (result.result or "").strip()
         if not text:
             raise AIError("пустой ответ")
-        return text if len(text) <= ANSWER_MAX else text[:ANSWER_MAX].rsplit(" ", 1)[0] + "…"
+        return (
+            text
+            if len(text) <= ANSWER_MAX
+            else text[:ANSWER_MAX].rsplit(" ", 1)[0] + "…"
+        )
 
-    async def _run(self, prompt: str, *, system: str, model: str, effort: str, schema: dict | None,
-                   timeout: float, on_text: Callable[[str], None] | None = None) -> _Reply:
+    async def _run(
+        self,
+        prompt: str,
+        *,
+        system: str,
+        model: str,
+        effort: str,
+        schema: dict | None,
+        timeout: float,
+        on_text: Callable[[str], None] | None = None,
+    ) -> _Reply:
         """Один запрос к своему OpenAI-совместимому шлюзу (AI_BASE_URL + AI_API_KEY).
 
         effort остался в сигнатуре от Claude Code: у обычной chat-модели такого
@@ -342,15 +465,20 @@ class AI:
         def system_text() -> str:
             if not schema:
                 return system
-            return (system + "\n\nВерни ТОЛЬКО JSON-объект по схеме ниже, без markdown, "
-                    "без пояснений и без текста вокруг:\n" + json.dumps(schema, ensure_ascii=False))
+            return (
+                system + "\n\nВерни ТОЛЬКО JSON-объект по схеме ниже, без markdown, "
+                "без пояснений и без текста вокруг:\n"
+                + json.dumps(schema, ensure_ascii=False)
+            )
 
         def payload(note: str | None = None, tokens: int | None = None) -> dict:
             user = prompt if not note else prompt + "\n\n" + note
             body: dict[str, Any] = {
                 "model": model,
-                "messages": [{"role": "system", "content": system_text()},
-                             {"role": "user", "content": user}],
+                "messages": [
+                    {"role": "system", "content": system_text()},
+                    {"role": "user", "content": user},
+                ],
                 "max_tokens": settings.ai_max_tokens if tokens is None else tokens,
                 "temperature": 0.2 if schema else 0.7,
             }
@@ -361,17 +489,24 @@ class AI:
             return body
 
         url = settings.ai_base_url.rstrip("/") + "/chat/completions"
-        headers = {"Authorization": "Bearer " + settings.ai_key, "Content-Type": "application/json"}
+        headers = {
+            "Authorization": "Bearer " + settings.ai_key,
+            "Content-Type": "application/json",
+        }
 
         async def request(body: dict) -> tuple[str, dict]:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as sess:
+            async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=timeout)
+            ) as sess:
                 async with sess.post(url, json=body, headers=headers) as r:
                     if r.status != 200:
                         raw = (await r.text())[:300]
                         if r.status == 429:
                             raise AIError("лимит запросов к ИИ (429)")
                         if r.status in (401, 403):
-                            raise AIError(f"ключ ИИ не принят ({r.status}) — проверь AI_API_KEY в .env")
+                            raise AIError(
+                                f"ключ ИИ не принят ({r.status}) — проверь AI_API_KEY в .env"
+                            )
                         raise AIError(_cut(f"ИИ ответил HTTP {r.status}: {raw}", 300))
                     if body.get("stream"):
                         acc, buf, usg = "", "", {}
@@ -402,9 +537,11 @@ class AI:
                     choices = data.get("choices") or [{}]
                     msg = (choices[0] or {}).get("message") or {}
                     content = msg.get("content") or ""
-                    if isinstance(content, list):   # часть моделей отдаёт массив частей
-                        content = "".join(str(p.get("text") or "") if isinstance(p, dict) else str(p)
-                                          for p in content)
+                    if isinstance(content, list):  # часть моделей отдаёт массив частей
+                        content = "".join(
+                            str(p.get("text") or "") if isinstance(p, dict) else str(p)
+                            for p in content
+                        )
                     return str(content), usg
 
         started = time.monotonic()
@@ -419,29 +556,51 @@ class AI:
                         # и на сам ответ ничего не остаётся. Тот же потолок повторит пустоту, поэтому даём вдвое.
                         # Запрос тот же самый: пустота — не про формат, наводками её не лечат.
                         budget *= 2
-                        log.warning("ИИ %s ответил пусто — повтор с потолком %s токенов", model, budget)
+                        log.warning(
+                            "ИИ %s ответил пусто — повтор с потолком %s токенов",
+                            model,
+                            budget,
+                        )
                         text, usage = await request(payload(tokens=budget))
                     if schema and (text or "").strip():
                         structured = loose_json(text)
                         if structured is None:
                             log.warning("ИИ %s ответил не по схеме — повтор", model)
-                            text, usage = await request(payload(
-                                "Твой предыдущий ответ не был JSON. Верни только JSON-объект по схеме.",
-                                tokens=budget))
+                            text, usage = await request(
+                                payload(
+                                    "Твой предыдущий ответ не был JSON. Верни только JSON-объект по схеме.",
+                                    tokens=budget,
+                                )
+                            )
                             structured = loose_json(text)
                     if not (text or "").strip():
                         raise AIError(f"пустой ответ даже с потолком {budget} токенов")
                     if schema and structured is None:
-                        raise AIError(_cut("ИИ не отдал JSON по схеме: " + (text or "")[:200], 300))
+                        raise AIError(
+                            _cut(
+                                "ИИ не отдал JSON по схеме: " + (text or "")[:200], 300
+                            )
+                        )
             except TimeoutError:
                 raise AIError(f"нет ответа за {round(timeout / 60)} мин") from None
             except aiohttp.ClientError as e:
-                raise AIError(_cut(f"нет связи с ИИ-API: {type(e).__name__}", 300)) from e
+                raise AIError(
+                    _cut(f"нет связи с ИИ-API: {type(e).__name__}", 300)
+                ) from e
         usage = usage or {}
-        log.info("ИИ %s ответил за %.1f с (токенов на выходе %s)", model, time.monotonic() - started,
-                 usage.get("completion_tokens"))
-        return _Reply(structured_output=structured, result=text,
-                      usage={"input_tokens": usage.get("prompt_tokens"),
-                             "output_tokens": usage.get("completion_tokens"),
-                             "total_tokens": usage.get("total_tokens")},
-                      duration_api_ms=int((time.monotonic() - started) * 1000))
+        log.info(
+            "ИИ %s ответил за %.1f с (токенов на выходе %s)",
+            model,
+            time.monotonic() - started,
+            usage.get("completion_tokens"),
+        )
+        return _Reply(
+            structured_output=structured,
+            result=text,
+            usage={
+                "input_tokens": usage.get("prompt_tokens"),
+                "output_tokens": usage.get("completion_tokens"),
+                "total_tokens": usage.get("total_tokens"),
+            },
+            duration_api_ms=int((time.monotonic() - started) * 1000),
+        )

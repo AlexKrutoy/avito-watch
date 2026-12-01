@@ -2,7 +2,9 @@ import asyncio
 
 import pytest
 
-pytest.importorskip("patchright")  # запуск тянет монитор, а он — браузер (patchright); без пакета — пропуск
+pytest.importorskip(
+    "patchright"
+)  # запуск тянет монитор, а он — браузер (patchright); без пакета — пропуск
 
 from aiogram.exceptions import TelegramNetworkError  # noqa: E402
 from aiogram.methods import GetMe  # noqa: E402

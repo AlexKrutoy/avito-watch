@@ -6,6 +6,7 @@ rich — уйдёт тот же смысл обычным HTML с кнопкам
 
 Инлайны — дерево Span. Пользовательские строки кладутся как есть: rich экранирование не нужно, а HTML-рендер
 экранирует сам."""
+
 from __future__ import annotations
 
 import asyncio
@@ -22,22 +23,34 @@ import aiohttp
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
-    BufferedInputFile, CopyTextButton, DisabledButton, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto,
-    InputRichMessage, LinkPreviewOptions, Message, ReplyKeyboardMarkup,
+    BufferedInputFile,
+    CopyTextButton,
+    DisabledButton,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    InputRichMessage,
+    LinkPreviewOptions,
+    Message,
+    ReplyKeyboardMarkup,
 )
 
 log = logging.getLogger(__name__)
 
-HTML_LIMIT = 4096    # обычное сообщение
+HTML_LIMIT = 4096  # обычное сообщение
 CAPTION_LIMIT = 1024  # подпись к фото
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 # Фото: Telegram по ссылке качает сам со своих серверов, но берёт не всякую чужую картинку — часть ссылок Авито
 # отбивает «failed to get HTTP URL content». Тогда качаем сами и шлём теми же байтами.
 PHOTO_LIMIT = 5 * 1024 * 1024  # больше в уведомление и не нужно
-PHOTO_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/131.0.0.0 Safari/537.36")
-PHOTO_ACCEPT = "image/jpeg,image/png,image/webp"  # что Telegram умеет разбирать; avif он не берёт
+PHOTO_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
+PHOTO_ACCEPT = (
+    "image/jpeg,image/png,image/webp"  # что Telegram умеет разбирать; avif он не берёт
+)
 PHOTO_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")
 
 
@@ -51,17 +64,34 @@ def _is_photo(data: bytes) -> bool:
 async def photo_bytes(url: str) -> bytes | None:
     """Скачать фото по ссылке своими руками. None — не отдалось, не картинка или больше лимита."""
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
-            async with session.get(url, headers={"User-Agent": PHOTO_UA, "Accept": PHOTO_ACCEPT}) as response:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=20)
+        ) as session:
+            async with session.get(
+                url, headers={"User-Agent": PHOTO_UA, "Accept": PHOTO_ACCEPT}
+            ) as response:
                 if response.status != 200:
-                    log.info("фото не отдалось (%s): код %s", url[:100], response.status)
+                    log.info(
+                        "фото не отдалось (%s): код %s", url[:100], response.status
+                    )
                     return None
-                kind = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                kind = (
+                    (response.headers.get("Content-Type") or "")
+                    .split(";")[0]
+                    .strip()
+                    .lower()
+                )
                 if not kind.startswith("image/"):
-                    log.info("по ссылке не картинка (%s, %s) — не беру", kind or "тип неизвестен", url[:100])
+                    log.info(
+                        "по ссылке не картинка (%s, %s) — не беру",
+                        kind or "тип неизвестен",
+                        url[:100],
+                    )
                     return None
                 if int(response.headers.get("Content-Length") or 0) > PHOTO_LIMIT:
-                    log.info("фото больше %s байт (%s) — не беру", PHOTO_LIMIT, url[:100])
+                    log.info(
+                        "фото больше %s байт (%s) — не беру", PHOTO_LIMIT, url[:100]
+                    )
                     return None
                 # Именно потоком: read(N) отдаёт сколько успело пришло, обрезанный jpeg Telegram отвергает
                 # («IMAGE_PROCESS_FAILED»), а это выглядит как отказ Авито, хотя виновата наша недокачка.
@@ -69,13 +99,19 @@ async def photo_bytes(url: str) -> bytes | None:
                 async for chunk in response.content.iter_chunked(64 * 1024):
                     data += chunk
                     if len(data) > PHOTO_LIMIT:
-                        log.info("фото больше %s байт (%s) — не беру", PHOTO_LIMIT, url[:100])
+                        log.info(
+                            "фото больше %s байт (%s) — не беру", PHOTO_LIMIT, url[:100]
+                        )
                         return None
     except (aiohttp.ClientError, asyncio.TimeoutError) as e:
         log.info("фото не скачалось (%s): %s", url[:100], e)
         return None
     if not _is_photo(bytes(data)):
-        log.info("по ссылке не картинка (%s, %s) — не беру", kind or "тип неизвестен", url[:100])
+        log.info(
+            "по ссылке не картинка (%s, %s) — не беру",
+            kind or "тип неизвестен",
+            url[:100],
+        )
         return None
     return bytes(data)
 
@@ -88,6 +124,7 @@ PARTY = "5046509860389126442"
 @dataclass(frozen=True)
 class Span:
     """Инлайн-разметка: kind — тип RichText, attrs — его доп. поля."""
+
     kind: str
     content: "Inline"
     attrs: tuple = ()
@@ -124,8 +161,12 @@ def link(x: Inline, url: str) -> Span:
 def when(ts: float, fmt: str = "r") -> Span:
     """Время в поясе читателя: r — «5 минут назад», t — «13:45», dt — дата и время. Клиент обновляет
     относительное время сам; запасной текст — для тех, кто тег не понимает."""
-    fallback = time.strftime("%H:%M" if fmt == "t" else "%d.%m %H:%M", time.localtime(ts))
-    return Span("date_time", fallback, (("unix_time", int(ts)), ("date_time_format", fmt)))
+    fallback = time.strftime(
+        "%H:%M" if fmt == "t" else "%d.%m %H:%M", time.localtime(ts)
+    )
+    return Span(
+        "date_time", fallback, (("unix_time", int(ts)), ("date_time_format", fmt))
+    )
 
 
 def join(*parts: Inline, sep: str = " · ") -> list:
@@ -168,7 +209,14 @@ def rich(x: Inline) -> Any:
     return "" if not parts else parts[0] if len(parts) == 1 else parts
 
 
-_TAGS = {"bold": "b", "italic": "i", "strikethrough": "s", "code": "code", "marked": "b", "spoiler": "tg-spoiler"}
+_TAGS = {
+    "bold": "b",
+    "italic": "i",
+    "strikethrough": "s",
+    "code": "code",
+    "marked": "b",
+    "spoiler": "tg-spoiler",
+}
 
 
 def html(x: Inline) -> str:
@@ -204,6 +252,7 @@ def _para(x: Inline) -> dict:
 
 # ── Блоки: каждый знает свой rich-вид и HTML-фолбэк ───────────────────────────────────────────
 
+
 class Block:
     def rich(self) -> dict | None:
         raise NotImplementedError
@@ -218,7 +267,11 @@ class Heading(Block):
     size: int = 3
 
     def rich(self) -> dict | None:
-        return None if blank(self.text) else {"type": "heading", "text": rich(self.text), "size": self.size}
+        return (
+            None
+            if blank(self.text)
+            else {"type": "heading", "text": rich(self.text), "size": self.size}
+        )
 
     def html(self) -> str:
         return "" if blank(self.text) else f"<b>{html(self.text)}</b>"
@@ -227,6 +280,7 @@ class Heading(Block):
 @dataclass
 class Para(Block):
     """Абзац; пустой не попадает в сообщение — Telegram пустые блоки не принимает."""
+
     text: Inline
 
     def rich(self) -> dict | None:
@@ -239,6 +293,7 @@ class Para(Block):
 @dataclass
 class Table(Block):
     """Таблица: rows — строки ячеек, head — заголовки колонок, align — выравнивание колонок."""
+
     rows: list[list[Inline]]
     head: list[Inline] | None = None
     align: list[str] | None = None
@@ -246,23 +301,41 @@ class Table(Block):
     caption: Inline = None
 
     def _cell(self, x: Inline, col: int, header: bool = False) -> dict:
-        align = (self.align[col] if self.align and col < len(self.align) else "left")
-        return {"text": rich(x), "is_header": header or None, "align": align, "valign": "middle"}
+        align = self.align[col] if self.align and col < len(self.align) else "left"
+        return {
+            "text": rich(x),
+            "is_header": header or None,
+            "align": align,
+            "valign": "middle",
+        }
 
     def rich(self) -> dict:
-        cells = [[self._cell(x, n, True) for n, x in enumerate(self.head)]] if self.head else []
+        cells = (
+            [[self._cell(x, n, True) for n, x in enumerate(self.head)]]
+            if self.head
+            else []
+        )
         cells += [[self._cell(x, n) for n, x in enumerate(row)] for row in self.rows]
-        return {"type": "table", "cells": cells, "is_compact": True, "is_striped": self.striped or None,
-                "caption": rich(self.caption) if not blank(self.caption) else None}
+        return {
+            "type": "table",
+            "cells": cells,
+            "is_compact": True,
+            "is_striped": self.striped or None,
+            "caption": rich(self.caption) if not blank(self.caption) else None,
+        }
 
     def html(self) -> str:
         lines = [html(self.caption)] if not blank(self.caption) else []
-        return "\n".join(lines + [" · ".join(html(x) for x in row if not blank(x)) for row in self.rows])
+        return "\n".join(
+            lines
+            + [" · ".join(html(x) for x in row if not blank(x)) for row in self.rows]
+        )
 
 
 @dataclass
 class Fields(Block):
     """Пары «название — значение» компактной таблицей; пустые значения пропускаются."""
+
     rows: list[tuple[Inline, Inline]]
 
     def _rows(self) -> list[tuple[Inline, Inline]]:
@@ -272,9 +345,22 @@ class Fields(Block):
         rows = self._rows()
         if not rows:
             return None
-        return {"type": "table", "is_compact": True,
-                "cells": [[{"text": rich(k), "is_header": True, "align": "left", "valign": "middle"},
-                           {"text": rich(v), "align": "left", "valign": "middle"}] for k, v in rows]}
+        return {
+            "type": "table",
+            "is_compact": True,
+            "cells": [
+                [
+                    {
+                        "text": rich(k),
+                        "is_header": True,
+                        "align": "left",
+                        "valign": "middle",
+                    },
+                    {"text": rich(v), "align": "left", "valign": "middle"},
+                ]
+                for k, v in rows
+            ],
+        }
 
     def html(self) -> str:
         return "\n".join(f"{html(k)}: {html(v)}" for k, v in self._rows())
@@ -283,6 +369,7 @@ class Fields(Block):
 @dataclass
 class Bullets(Block):
     """Список; checks — галочки чек-листа (True — отмечено), ordered — нумерованный."""
+
     items: list[Inline]
     checks: list[bool] | None = None
     ordered: bool = False
@@ -303,6 +390,7 @@ class Bullets(Block):
             if self.checks is not None:
                 return "✅" if self.checks[n] else "⬜"
             return f"{n + 1}." if self.ordered else "•"
+
         return "\n".join(f"{marker(n)} {html(x)}" for n, x in enumerate(self.items))
 
 
@@ -315,7 +403,11 @@ class Quote(Block):
     def rich(self) -> dict:
         credit = rich(self.credit) if not blank(self.credit) else None
         if self.expandable:
-            return {"type": "expandable_blockquote", "text": rich(self.text), "credit": credit}
+            return {
+                "type": "expandable_blockquote",
+                "text": rich(self.text),
+                "credit": credit,
+            }
         return {"type": "blockquote", "blocks": [_para(self.text)], "credit": credit}
 
     def html(self) -> str:
@@ -326,29 +418,39 @@ class Quote(Block):
 @dataclass
 class Details(Block):
     """Сворачиваемый раздел: summary виден всегда, blocks — по нажатию."""
+
     summary: Inline
     blocks: list[Block]
     open: bool = False
 
     def rich(self) -> dict:
-        return {"type": "details", "summary": rich(self.summary), "is_open": self.open or None,
-                "blocks": [r for r in (blk.rich() for blk in self.blocks) if r]}
+        return {
+            "type": "details",
+            "summary": rich(self.summary),
+            "is_open": self.open or None,
+            "blocks": [r for r in (blk.rich() for blk in self.blocks) if r],
+        }
 
     def html(self) -> str:
         inner = "\n".join(h for h in (blk.html() for blk in self.blocks) if h)
-        return f"<b>{html(self.summary)}</b>\n<blockquote expandable>{inner}</blockquote>"
+        return (
+            f"<b>{html(self.summary)}</b>\n<blockquote expandable>{inner}</blockquote>"
+        )
 
 
 @dataclass
 class Pre(Block):
     """Моноширинный текст целиком — его удобно скопировать долгим нажатием и поправить."""
+
     text: str
 
     def rich(self) -> dict | None:
         return {"type": "pre", "text": self.text} if self.text.strip() else None
 
     def html(self) -> str:
-        return f"<pre>{escape(self.text, quote=False)}</pre>" if self.text.strip() else ""
+        return (
+            f"<pre>{escape(self.text, quote=False)}</pre>" if self.text.strip() else ""
+        )
 
 
 class Divider(Block):
@@ -373,6 +475,7 @@ class Footer(Block):
 @dataclass
 class Thinking(Block):
     """«Думаю…» с анимацией — только в черновике (sendRichMessageDraft), в сообщение не попадает."""
+
     text: Inline
 
     def rich(self) -> dict:
@@ -386,10 +489,15 @@ class Thinking(Block):
 class Photo(Block):
     """Фото внутри сообщения: байты (загрузка), file_id или ссылка — по ней Telegram скачает фото сам.
     В HTML-фолбэке — фото с подписью."""
+
     data: bytes | str
 
     def rich(self) -> dict:
-        media = BufferedInputFile(self.data, "photo.jpg") if isinstance(self.data, bytes) else self.data
+        media = (
+            BufferedInputFile(self.data, "photo.jpg")
+            if isinstance(self.data, bytes)
+            else self.data
+        )
         return {"type": "photo", "photo": InputMediaPhoto(media=media)}
 
     def html(self) -> str:
@@ -399,6 +507,7 @@ class Photo(Block):
 @dataclass(frozen=True)
 class Button:
     """Кнопка в сообщении. style: primary | success | danger | link (link — только у callback-кнопок)."""
+
     text: str
     callback: str | None = None
     url: str | None = None
@@ -424,12 +533,18 @@ class Button:
         """Та же кнопка в обычной клавиатуре; «link» там — просто без цвета."""
         style = self.style if self.style in ("primary", "success", "danger") else None
         if self.disabled:
-            return InlineKeyboardButton(text=self.text, disabled=DisabledButton(), style=style)
+            return InlineKeyboardButton(
+                text=self.text, disabled=DisabledButton(), style=style
+            )
         if self.url:
             return InlineKeyboardButton(text=self.text, url=self.url, style=style)
         if self.copy:
-            return InlineKeyboardButton(text=self.text, copy_text=CopyTextButton(text=self.copy), style=style)
-        return InlineKeyboardButton(text=self.text, callback_data=self.callback, style=style)
+            return InlineKeyboardButton(
+                text=self.text, copy_text=CopyTextButton(text=self.copy), style=style
+            )
+        return InlineKeyboardButton(
+            text=self.text, callback_data=self.callback, style=style
+        )
 
 
 class Buttons(Block):
@@ -439,7 +554,11 @@ class Buttons(Block):
         self.buttons = [x for x in buttons if x is not None]
 
     def rich(self) -> dict | None:
-        return {"type": "buttons", "buttons": [x.rich() for x in self.buttons]} if self.buttons else None
+        return (
+            {"type": "buttons", "buttons": [x.rich() for x in self.buttons]}
+            if self.buttons
+            else None
+        )
 
     def html(self) -> str:
         return ""
@@ -467,7 +586,9 @@ class Card:
     def rich(self, *, links: bool = True) -> InputRichMessage:
         """links=False — не превращать в ссылки адреса и телефоны из чужого текста (ответ ИИ)."""
         blocks = [r for r in (x.rich() for x in self.blocks) if r]
-        return InputRichMessage(blocks=blocks, skip_entity_detection=None if links else True)
+        return InputRichMessage(
+            blocks=blocks, skip_entity_detection=None if links else True
+        )
 
     def html(self, limit: int = HTML_LIMIT) -> str:
         """Обычный HTML; не влезает — обрезаем целыми блоками, чтобы не порвать теги."""
@@ -482,55 +603,118 @@ class Card:
         return out
 
     def keyboard(self) -> InlineKeyboardMarkup | None:
-        rows = [[x.inline() for x in blk.buttons] for blk in self.blocks if isinstance(blk, Buttons) and blk.buttons]
+        rows = [
+            [x.inline() for x in blk.buttons]
+            for blk in self.blocks
+            if isinstance(blk, Buttons) and blk.buttons
+        ]
         return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
     def text(self) -> str:
         """Голый текст карточки — для логов и тестов."""
-        return unescape(re.sub(r"<[^>]+>", "", self.html(limit=10 ** 6)))
+        return unescape(re.sub(r"<[^>]+>", "", self.html(limit=10**6)))
 
 
 # ── Отправка и правка ─────────────────────────────────────────────────────────────────────────
 
-async def send(bot: Bot, chat_id: int, card: Card, *, silent: bool = False, effect: str | None = None,
-               menu: ReplyKeyboardMarkup | None = None, links: bool = True) -> Message:
+
+async def send(
+    bot: Bot,
+    chat_id: int,
+    card: Card,
+    *,
+    silent: bool = False,
+    effect: str | None = None,
+    menu: ReplyKeyboardMarkup | None = None,
+    links: bool = True,
+) -> Message:
     """Карточка rich-сообщением; не принял Telegram — обычным HTML (фото с подписью, если она влезает)."""
     try:
-        return await bot.send_rich_message(chat_id, card.rich(links=links), disable_notification=silent,
-                                           message_effect_id=effect, reply_markup=menu)
+        return await bot.send_rich_message(
+            chat_id,
+            card.rich(links=links),
+            disable_notification=silent,
+            message_effect_id=effect,
+            reply_markup=menu,
+        )
     except TelegramBadRequest as e:
-        if effect and "effect" in str(e).lower():  # эффект пропал из Telegram — не повод терять сообщение
+        if (
+            effect and "effect" in str(e).lower()
+        ):  # эффект пропал из Telegram — не повод терять сообщение
             return await send(bot, chat_id, card, silent=silent, menu=menu, links=links)
-        if "chat not found" in str(e).lower():  # дело не в разметке — обычным HTML тоже не дойдёт
+        if (
+            "chat not found" in str(e).lower()
+        ):  # дело не в разметке — обычным HTML тоже не дойдёт
             raise
         if isinstance(card.photo, str) and card.photo.startswith("http"):
             # Фото по ссылке Telegram качает сам — сайт мог его не отдать. Качаем своими руками: у нашего
             # адреса те же ссылки отдаются, а без фото карточка теряет половину смысла
             data = await photo_bytes(card.photo)
             if data:
-                log.warning("rich-сообщение с фото по ссылке не принято (%s) — скачал фото сам, шлю с ним", e)
-                return await send(bot, chat_id, card.with_photo(data), silent=silent, effect=effect, menu=menu,
-                                  links=links)
-            log.warning("rich-сообщение с фото по ссылке не принято (%s) — шлю без фото", e)
-            return await send(bot, chat_id, card.without_photo(), silent=silent, effect=effect, menu=menu, links=links)
+                log.warning(
+                    "rich-сообщение с фото по ссылке не принято (%s) — скачал фото сам, шлю с ним",
+                    e,
+                )
+                return await send(
+                    bot,
+                    chat_id,
+                    card.with_photo(data),
+                    silent=silent,
+                    effect=effect,
+                    menu=menu,
+                    links=links,
+                )
+            log.warning(
+                "rich-сообщение с фото по ссылке не принято (%s) — шлю без фото", e
+            )
+            return await send(
+                bot,
+                chat_id,
+                card.without_photo(),
+                silent=silent,
+                effect=effect,
+                menu=menu,
+                links=links,
+            )
         log.warning("rich-сообщение не принято (%s) — шлю обычным HTML", e)
     kb = card.keyboard() or menu
     photo = card.photo
-    if photo is not None and len(caption := card.html(CAPTION_LIMIT)) == len(card.html()):
+    if photo is not None and len(caption := card.html(CAPTION_LIMIT)) == len(
+        card.html()
+    ):
         try:
-            media = BufferedInputFile(photo, "photo.jpg") if isinstance(photo, bytes) else photo
-            return await bot.send_photo(chat_id, media, caption=caption, reply_markup=kb, disable_notification=silent)
+            media = (
+                BufferedInputFile(photo, "photo.jpg")
+                if isinstance(photo, bytes)
+                else photo
+            )
+            return await bot.send_photo(
+                chat_id,
+                media,
+                caption=caption,
+                reply_markup=kb,
+                disable_notification=silent,
+            )
         except TelegramBadRequest:
             log.warning("с фото не ушло — шлю текстом", exc_info=True)
-    return await bot.send_message(chat_id, card.html(), reply_markup=kb, disable_notification=silent,
-                                  link_preview_options=NO_PREVIEW)
+    return await bot.send_message(
+        chat_id,
+        card.html(),
+        reply_markup=kb,
+        disable_notification=silent,
+        link_preview_options=NO_PREVIEW,
+    )
 
 
-async def edit(bot: Bot, chat_id: int, message_id: int, card: Card, *, text_message: bool = False) -> bool:
+async def edit(
+    bot: Bot, chat_id: int, message_id: int, card: Card, *, text_message: bool = False
+) -> bool:
     """Перерисовать своё сообщение карточкой. False — не вышло (фото, удалено): пусть пришлют новое.
     text_message — сообщение обычное, отправленное до rich: его можно хотя бы переписать HTML."""
     try:
-        await bot.edit_message_text(chat_id=chat_id, message_id=message_id, rich_message=card.rich())
+        await bot.edit_message_text(
+            chat_id=chat_id, message_id=message_id, rich_message=card.rich()
+        )
         return True
     except TelegramBadRequest as e:
         if "not modified" in str(e):
@@ -539,8 +723,13 @@ async def edit(bot: Bot, chat_id: int, message_id: int, card: Card, *, text_mess
     if not text_message:
         return False
     try:
-        await bot.edit_message_text(card.html(), chat_id=chat_id, message_id=message_id,
-                                    reply_markup=card.keyboard(), link_preview_options=NO_PREVIEW)
+        await bot.edit_message_text(
+            card.html(),
+            chat_id=chat_id,
+            message_id=message_id,
+            reply_markup=card.keyboard(),
+            link_preview_options=NO_PREVIEW,
+        )
         return True
     except TelegramBadRequest as e:
         return "not modified" in str(e)
@@ -556,7 +745,11 @@ def _reusable(node: Any) -> Any:
         media = {"type": "photo", "media": node["photo"][-1]["file_id"]}
         if node.get("has_spoiler"):
             media["has_spoiler"] = True
-        return {"type": "photo", "photo": media, **({"caption": node["caption"]} if node.get("caption") else {})}
+        return {
+            "type": "photo",
+            "photo": media,
+            **({"caption": node["caption"]} if node.get("caption") else {}),
+        }
     return {k: _reusable(v) for k, v in node.items() if k != "label"}
 
 
@@ -565,21 +758,27 @@ def reuse(msg: Message, *rows: Buttons) -> InputRichMessage | None:
     None — сообщение не rich (отправлено до них)."""
     if getattr(msg, "rich_message", None) is None:
         return None
-    blocks = [_reusable(x) for x in msg.rich_message.model_dump(mode="json", exclude_none=True)["blocks"]
-              if x.get("type") != "buttons"]
-    return InputRichMessage(blocks=blocks + [r for r in (row.rich() for row in rows) if r])
+    blocks = [
+        _reusable(x)
+        for x in msg.rich_message.model_dump(mode="json", exclude_none=True)["blocks"]
+        if x.get("type") != "buttons"
+    ]
+    return InputRichMessage(
+        blocks=blocks + [r for r in (row.rich() for row in rows) if r]
+    )
 
 
 class Draft:
     """Черновик ответа (sendRichMessageDraft): «думаю…», потом текст по мере генерации, с кнопкой «Стоп».
     Telegram держит черновик ~30 с и не любит частых обновлений: показываем не чаще EVERY, а пока модель
     молчит — повторяем последний вид, чтобы черновик не пропал. Ошибка черновика ответ не роняет."""
+
     EVERY = 1.2
     KEEP = 20
 
     def __init__(self, bot: Bot, chat_id: int) -> None:
         self.bot, self.chat_id = bot, chat_id
-        self.id = random.randint(1, 2 ** 31 - 1)
+        self.id = random.randint(1, 2**31 - 1)
         self.pending: Card | None = None
         self.last: Card | None = None
         self.sent_at = 0.0
@@ -601,8 +800,13 @@ class Draft:
                 card = self.last
             if card is not None:
                 try:
-                    await self.bot.send_rich_message_draft(self.chat_id, self.id, card.rich(links=False),
-                                                           can_stop=True, keep_on_stop=True)
+                    await self.bot.send_rich_message_draft(
+                        self.chat_id,
+                        self.id,
+                        card.rich(links=False),
+                        can_stop=True,
+                        keep_on_stop=True,
+                    )
                 except Exception as e:
                     log.info("черновик не показался: %s", e)
                 self.last, self.sent_at = card, time.monotonic()
