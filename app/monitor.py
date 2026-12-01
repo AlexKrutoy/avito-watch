@@ -61,11 +61,13 @@ BETWEEN_SEARCHES = (15, 45)  # секунд между поисками одно
 # После паузы все поиски сайта просрочены разом, и одним залпом они бьют по адресу, который только что был
 # оштрафован (01.12.2026: 9 поисков Авито за 46 минут после паузы в 180 минут → 429 через 4 минуты и пауза на
 # максимальные 6 часов). Первым POST_PAUSE_FIRST даём пройти сейчас, остальным переносим срок на обычный
-# интервал сайта: очередь после паузы расходится волной. Окно — чтобы расхождение не тянулось вечно
+# интервал сайта: очередь после паузы расходится волной.
+# Что расхождение ещё нужно, помним в базе (Ban.wave_pending), а не по часам: пауза может кончиться, пока бот
+# лежит (02.12.2026 — хост пропал из сети на всю паузу), и по часам залп бы уже никто не удержал.
 POST_PAUSE_FIRST = 2  # столько поисков сайта проверяем в первом же заходе после паузы
 POST_PAUSE_WINDOW = (
     30 * 60
-)  # сколько времени после конца паузы ещё считаем, что очередь расходится
+)  # окно для баз, где признака ещё нет: так расхождение считали до 02.12.2026
 # Ошибки сайтов и сети, о которых хватает строки в логе; остальное — с трассировкой: это баг
 EXPECTED_ERRORS = (LayoutChanged, NotFound, PlaywrightTimeout)
 # Сбои сети приходят ошибкой playwright с текстом «Page.goto: net::ERR_NETWORK_CHANGED»: своей строки хватает,
@@ -128,6 +130,7 @@ class Ban:
     calm_since: float = field(
         default_factory=time.time
     )  # с этих пор блокировок не было: отсчёт для сокращения
+    wave_pending: bool = False  # после этой паузы очередь сайта ещё не расхожена волной
 
 
 def _meta_key(site: str, name: str) -> str:
@@ -165,13 +168,15 @@ class Monitor:
         return {site: end for site in SITES if (end := self.pause_end(site))}
 
     def off_pause(self, site: str) -> bool:
-        """Сайт только что вышел из паузы: его поиски просрочены разом, и очередь надо расходить волной."""
-        ban = self.bans[site]
-        return ban.was_blocked and 0 < time.time() - ban.until < POST_PAUSE_WINDOW
+        """После паузы очередь сайта ещё не расхожена волной: его поиски просрочены разом и пойдут одним залпом.
 
-    async def run(self) -> None:
-        # Пауза после блокировки переживает перезапуск: иначе выкладка во время бана
-        # сразу снова стучалась бы на сайт
+        Признак живёт в базе (Ban.wave_pending), а не считается по часам: пауза может кончиться, пока бот не
+        работает — тогда расхождение по окну времени не сработало бы, а залп ушёл бы при первом же запуске.
+        """
+        return self.bans[site].wave_pending
+
+    async def _load_bans(self) -> None:
+        """Пауза после блокировки переживает перезапуск: иначе выкладка во время бана сразу снова стучалась бы на сайт."""
         for site, ban in self.bans.items():
             meta = {
                 name: await self.db.get_meta(_meta_key(site, name))
@@ -181,6 +186,7 @@ class Monitor:
                     "was_blocked",
                     "ban_noticed",
                     "calm_since",
+                    "wave_pending",
                 )
             }
             ban.until = float(meta["blocked_until"] or 0)
@@ -188,6 +194,16 @@ class Monitor:
             ban.was_blocked = meta["was_blocked"] == "1"
             ban.noticed = meta["ban_noticed"] == "1"
             ban.calm_since = float(meta["calm_since"] or max(time.time(), ban.until))
+            # База до 02.12.2026 признака не знала: там, где его нет, считаем по часам — как было до этой правки
+            if meta["wave_pending"] is None:
+                ban.wave_pending = (
+                    ban.was_blocked and time.time() - ban.until < POST_PAUSE_WINDOW
+                )
+            else:
+                ban.wave_pending = meta["wave_pending"] == "1"
+
+    async def run(self) -> None:
+        await self._load_bans()
         while True:
             try:
                 await self._cycle()
@@ -261,12 +277,16 @@ class Monitor:
         оштрафован, и сайт штрафует снова (01.12.2026: 9 поисков Авито за 46 минут после паузы в 180 минут →
         HTTP 429 через 4 минуты и пауза на максимальные 6 часов)."""
         left: dict[str, int] = {}
+        spread: set[str] = set()
         out = []
         for row in due:
             site = row["site"]
             if not self.off_pause(site):
                 out.append(row)
                 continue
+            spread.add(
+                site
+            )  # очередь сайта разошлась: признак снимаем, дальше обычный порядок
             left[site] = left.get(site, 0) + 1
             if left[site] <= POST_PAUSE_FIRST:
                 out.append(row)
@@ -279,6 +299,9 @@ class Monitor:
                 SITES[site],
                 time.strftime("%H:%M", time.localtime(when)),
             )
+        for site in spread:
+            self.bans[site].wave_pending = False
+            await self._save_block_state(site)
         return out
 
     async def _handle(
@@ -565,6 +588,7 @@ class Monitor:
         ban.until = time.time() + pause
         ban.calm_since = ban.until  # спокойные часы считаем с конца паузы
         ban.was_blocked = True
+        ban.wave_pending = True  # пауза кончится — очередь расходим волной, даже если бот в это время лежал
         ban.backoff = min(pause * 2, BACKOFF_MAX)
         log.warning(
             "%s ограничил доступ: %s; пауза %d мин", SITES[site], title, pause // 60
@@ -583,6 +607,9 @@ class Monitor:
         changed = False
         if ban.was_blocked:
             ban.was_blocked = False
+            ban.wave_pending = (
+                False  # проверка прошла — расхождение очереди больше не нужно
+            )
             changed = True
             if ban.noticed:
                 ban.noticed = False
@@ -605,6 +632,7 @@ class Monitor:
             ("was_blocked", "1" if ban.was_blocked else "0"),
             ("ban_noticed", "1" if ban.noticed else "0"),
             ("calm_since", str(ban.calm_since)),
+            ("wave_pending", "1" if ban.wave_pending else "0"),
         ):
             await self.db.set_meta(_meta_key(site, name), value)
 

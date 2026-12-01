@@ -474,31 +474,69 @@ def test_after_a_pause_searches_leave_one_wave_at_a_time(tmp_path, monkeypatch):
     )  # остальные ждут обычного интервала Авито, а не висят просроченными
 
 
-def test_a_pause_that_ended_long_ago_does_not_hold_the_queue_back(
-    tmp_path, monkeypatch
-):
-    """Пауза кончилась давно: очередь обычная, расхождение тут ни при чём."""
+def test_wave_after_a_pause_survives_a_long_outage(tmp_path, monkeypatch):
+    """02.12.2026: хост пропал из сети на всю паузу. Пауза кончилась, пока бот лежал, — расхождение всё равно
+    нужно: иначе первый же запуск уходит залпом, и адрес снова получает блокировку. Признак живёт в базе."""
     monkeypatch.setattr("app.monitor.random.uniform", lambda a, b: b)
     monkeypatch.setattr("app.monitor.settings.night_hours", "")
 
     async def run():
-        db = await Db.open(str(tmp_path / "old.sqlite"))
+        db = await Db.open(str(tmp_path / "outage.sqlite"))
         monitor = Monitor(FakeBot(), db)
         for n in range(5):
-            await db.add_watch(1, f"https://www.avito.ru/old{n}?s=104")
+            await db.add_watch(1, f"https://www.avito.ru/outage{n}?s=104")
         site = FakeSite({}, [item("a")])
         fake_sites(monkeypatch, site)
         monkeypatch.setattr("app.monitor.BETWEEN_SEARCHES", (0, 0))
         await monitor._blocked("avito", "Доступ ограничен: проблема с IP")
-        monitor.bans["avito"].until = time.time() - POST_PAUSE_WINDOW - 60
-        off = monitor.off_pause("avito")
-        await monitor._cycle()
+        saved = await db.get_meta("wave_pending")
+        # бот лежал всю паузу: она кончилась шесть часов назад
+        await db.set_meta("blocked_until", str(time.time() - 6 * 3600))
+        await db.set_meta("was_blocked", "1")
+        restarted = Monitor(FakeBot(), db)
+        await restarted._load_bans()
+        off = restarted.off_pause("avito")
+        await restarted._cycle()
+        first = len(site.searched)
+        waits = sorted(
+            round(w["next_check"] - time.time()) for w in await db.watches(1)
+        )
+        left = await db.get_meta("wave_pending")
+        await db.close()
+        return saved, off, first, waits, left
+
+    saved, off, first, waits, left = asyncio.run(run())
+    assert saved == "1"  # пауза сразу помнит: очередь надо расходить волной
+    assert off is True  # и это не зависит от того, сколько бот пролежал
+    assert first == POST_PAUSE_FIRST  # не все пять за один заход
+    assert min(waits) > 20 * 60  # остальные ждут обычного интервала Авито
+    assert left == "0"  # расхождение сделано и больше не повторяется
+
+
+def test_a_base_without_the_wave_flag_keeps_the_old_hours_rule(tmp_path, monkeypatch):
+    """База прода до 02.12.2026 признака не знала: там, где его нет, расхождение считаем по часам — как раньше."""
+    monkeypatch.setattr("app.monitor.random.uniform", lambda a, b: b)
+    monkeypatch.setattr("app.monitor.settings.night_hours", "")
+
+    async def run():
+        db = await Db.open(str(tmp_path / "legacy.sqlite"))
+        for n in range(5):
+            await db.add_watch(1, f"https://www.avito.ru/legacy{n}?s=104")
+        site = FakeSite({}, [item("a")])
+        fake_sites(monkeypatch, site)
+        monkeypatch.setattr("app.monitor.BETWEEN_SEARCHES", (0, 0))
+        await db.set_meta("blocked_until", str(time.time() - POST_PAUSE_WINDOW - 60))
+        await db.set_meta("was_blocked", "1")
+        fresh = Monitor(FakeBot(), db)
+        await fresh._load_bans()
+        off = fresh.off_pause("avito")
+        await fresh._cycle()
         result = off, len(site.searched)
         await db.close()
         return result
 
     off, searched = asyncio.run(run())
-    assert off is False and searched == 5
+    assert off is False and searched == 5  # старая пауза: очередь обычная
 
 
 @pytest.mark.parametrize(
