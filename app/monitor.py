@@ -38,12 +38,26 @@ FAILS_TO_WARN = 3           # после стольких неудачных п�
 MINUTES_PER_SEARCH = 2      # сайт считает заходы с адреса, а не поиски: чем их больше, тем реже каждый
 MORNING_SPREAD = 20 * 60    # утром проверки расходятся на столько, а не стартуют ровно в конце ночи
 BETWEEN_SEARCHES = (15, 45)  # секунд между поисками одного захода — как у человека
+# После паузы все поиски сайта просрочены разом, и одним залпом они бьют по адресу, который только что был
+# оштрафован (01.12.2026: 9 поисков Авито за 46 минут после паузы в 180 минут → 429 через 4 минуты и пауза на
+# максимальные 6 часов). Первым POST_PAUSE_FIRST даём пройти сейчас, остальным переносим срок на обычный
+# интервал сайта: очередь после паузы расходится волной. Окно — чтобы расхождение не тянулось вечно
+POST_PAUSE_FIRST = 2        # столько поисков сайта проверяем в первом же заходе после паузы
+POST_PAUSE_WINDOW = 30 * 60  # сколько времени после конца паузы ещё считаем, что очередь расходится
 # Ошибки сайтов и сети, о которых хватает строки в логе; остальное — с трассировкой: это баг
 EXPECTED_ERRORS = (LayoutChanged, NotFound, PlaywrightTimeout)
+# Сбои сети приходят ошибкой playwright с текстом «Page.goto: net::ERR_NETWORK_CHANGED»: своей строки хватает,
+# трассировка на пол-экрана тут только мешает искать настоящее (01.12.2026, смена сети у ноутбука)
+NET_ERRORS = ("net::", "NS_ERROR_", "Target closed", "Target page, context or browser has been closed")
 
 
 def is_night(t: float) -> bool:
     return quiet_hour(time.localtime(t).tm_hour, settings.night_hours)
+
+
+def expected_error(error: Exception) -> bool:
+    """Сбой сайта или сети — не баг: в логе хватает строки, трассировка нужна для остального."""
+    return isinstance(error, EXPECTED_ERRORS) or any(mark in str(error) for mark in NET_ERRORS)
 
 
 def after_night(t: float) -> float:
@@ -110,6 +124,11 @@ class Monitor:
         """Сайты на паузе после блокировки: сайт → до какого времени."""
         return {site: end for site in SITES if (end := self.pause_end(site))}
 
+    def off_pause(self, site: str) -> bool:
+        """Сайт только что вышел из паузы: его поиски просрочены разом, и очередь надо расходить волной."""
+        ban = self.bans[site]
+        return ban.was_blocked and 0 < time.time() - ban.until < POST_PAUSE_WINDOW
+
     async def run(self) -> None:
         # Пауза после блокировки переживает перезапуск: иначе выкладка во время бана
         # сразу снова стучалась бы на сайт
@@ -143,6 +162,7 @@ class Monitor:
         if not due:
             return
         self.active = await self.db.active_counts()
+        due = await self._spread_after_pause(due)
         async with self.busy, sites.open_sites() as by_site:
             for n, row in enumerate(due):
                 if self.pause_end(row["site"]):  # сайт закрылся на одном из прошлых поисков этой очереди
@@ -170,6 +190,28 @@ class Monitor:
                     continue
                 await self._report(watch["id"], banner)
                 await self._passed(site.site)
+
+    async def _spread_after_pause(self, due: list) -> list:
+        """Очередь после паузы: первым POST_PAUSE_FIRST поискам сайта даём пройти сейчас, остальным переносим срок
+        на обычный интервал сайта. Иначе все поиски сайта уходят одним залпом — с адреса, который только что был
+        оштрафован, и сайт штрафует снова (01.12.2026: 9 поисков Авито за 46 минут после паузы в 180 минут →
+        HTTP 429 через 4 минуты и пауза на максимальные 6 часов)."""
+        left: dict[str, int] = {}
+        out = []
+        for row in due:
+            site = row["site"]
+            if not self.off_pause(site):
+                out.append(row)
+                continue
+            left[site] = left.get(site, 0) + 1
+            if left[site] <= POST_PAUSE_FIRST:
+                out.append(row)
+                continue
+            when = next_check(site, self.active.get(site, 1))
+            await self.db.update(row["id"], row["chat_id"], "next_check = ?", when)
+            log.info("поиск #%s: после паузы %s очередь расхожу — проверю в %s",
+                     row["id"], SITES[site], time.strftime("%H:%M", time.localtime(when)))
+        return out
 
     async def _handle(self, site: sites.Site, watch, title: str, total: int | None, listings: list[Listing]) -> str:
         """Разобрать выдачу поиска и написать о новом; вернёт итог для карточки («Проверить сейчас»)."""
@@ -372,7 +414,7 @@ class Monitor:
 
     async def _failed(self, watch, error: Exception) -> None:
         log.warning("поиск #%s не проверился: %s", watch["id"], error,
-                    exc_info=None if isinstance(error, EXPECTED_ERRORS) else error)
+                    exc_info=None if expected_error(error) else error)
         site = watch["site"]
         fails = await self.db.failed(watch["id"], str(error)[:300], next_check(site, self.active.get(site, 1)))
         gone = isinstance(error, NotFound)

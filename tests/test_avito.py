@@ -244,6 +244,39 @@ def test_open_gives_up_on_persistent_block():
     assert page.reloads == BLOCK_TRIES - 1  # перепробовали все попытки и только потом сдались
 
 
+def test_reload_attempts_are_visible_in_the_log(caplog):
+    """«А он вообще пробовал перезагружать?» — вопрос про 429 должен закрываться логом, а не чтением кода."""
+    import asyncio
+    import logging
+    from app.browser import Blocked
+
+    page = _FakePage(status=429)
+    with caplog.at_level(logging.INFO), pytest.raises(Blocked, match="HTTP 429"):
+        asyncio.run(_open(page, "https://www.avito.ru/x", "main"))
+    assert [r.getMessage() for r in caplog.records if "перезагрузка" in r.getMessage()] == [
+        f"Авито ответил 429 на https://www.avito.ru/x — перезагрузка 2/{BLOCK_TRIES}",
+        f"Авито ответил 429 на https://www.avito.ru/x — перезагрузка 3/{BLOCK_TRIES}",
+    ]
+    assert [r.getMessage() for r in caplog.records if "держит" in r.getMessage()] == [
+        f"Авито держит 429 на https://www.avito.ru/x после {BLOCK_TRIES} заходов — пауза",
+    ]
+    assert page.reloads == BLOCK_TRIES - 1
+
+
+def test_reloads_of_a_serp_without_cards_are_visible_in_the_log(caplog):
+    """Пустая оболочка выдачи — тоже перезагрузка: её должно быть видно в логе по той же причине."""
+    import logging
+    from app.browser import LayoutChanged
+
+    page = _FakePage(timeout=False, body="Сортировка · Фильтры")
+    with caplog.at_level(logging.INFO), pytest.raises(LayoutChanged):
+        _search(page)
+    assert [r.getMessage() for r in caplog.records if "нет карточек" in r.getMessage()] == [
+        f"в выдаче {page.url} нет карточек — перезагрузка 2/{BLOCK_TRIES}",
+        f"в выдаче {page.url} нет карточек — перезагрузка 3/{BLOCK_TRIES}",
+    ]
+
+
 def _search(page):
     import asyncio
 

@@ -6,11 +6,14 @@ API — 403 (проверено 22.10.2026). Браузер проходит е�
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 import re
 
 from app.browser import Blocked, BrowserContext, LayoutChanged, NotFound, Page, PlaywrightTimeout
 from app.logic import Listing
+
+log = logging.getLogger(__name__)
 
 BLOCK_MARKS = (
     "доступ ограничен", "проблема с ip", "проверка безопасности", "подозрительная активность",
@@ -157,6 +160,7 @@ async def _wait_cards(page: Page) -> None:
             return
         await asyncio.sleep(random.uniform(*BLOCK_PAUSE))
         try:
+            log.info("в выдаче %s нет карточек — перезагрузка %d/%d", page.url, attempt + 2, BLOCK_TRIES)
             await page.reload(wait_until="domcontentloaded", timeout=60_000)
         except PlaywrightTimeout:
             return
@@ -182,8 +186,13 @@ async def _open(page: Page, url: str, ready: str) -> None:
         title, current_url, body = await _page_text(page)
         if _blocked(title, current_url, body) or status in (403, 429, 439):
             if attempt + 1 < BLOCK_TRIES:
+                # Пишем каждую попытку: по логу должно быть видно, что бот не сдался сразу, а перезагружал
+                log.info("Авито ответил %s на %s — перезагрузка %d/%d",
+                         status or title or current_url, url, attempt + 2, BLOCK_TRIES)
                 await asyncio.sleep(random.uniform(*BLOCK_PAUSE))
                 continue
+            log.info("Авито держит %s на %s после %d заходов — пауза",
+                     status or title or current_url, url, BLOCK_TRIES)
             raise Blocked(f"HTTP {status}" if status else (title or current_url)) from None
         if GONE_MARK.casefold() in body:
             raise NotFound(GONE_MARK) from None

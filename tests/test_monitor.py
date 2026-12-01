@@ -12,10 +12,12 @@ pytest.importorskip("patchright")  # монитор тянет браузер (p
 
 from app import rich  # noqa: E402
 from app.ai import AIError  # noqa: E402
-from app.browser import Blocked  # noqa: E402
+from app.browser import Blocked, PlaywrightTimeout  # noqa: E402
 from app.db import Db  # noqa: E402
 from app.logic import Listing, Verdict  # noqa: E402
-from app.monitor import Monitor, after_night, next_check  # noqa: E402
+from app.monitor import (  # noqa: E402
+    POST_PAUSE_FIRST, POST_PAUSE_WINDOW, Monitor, after_night, next_check,
+)
 
 CUT = "Продаю ноутбук в хорошем состоянии, всё работает, батарея держит долго, экран без..."
 
@@ -328,6 +330,84 @@ def test_ban_on_one_site_does_not_stop_the_other(tmp_path, monkeypatch):
     assert avito_searched == ["https://www.avito.ru/one?s=104"]  # после блока второй поиск Авито не открывали
     assert wb_searched and wb_watch["checked_at"] is not None
     assert set(pauses) == {"avito"}
+
+
+def test_after_a_pause_searches_leave_one_wave_at_a_time(tmp_path, monkeypatch):
+    """Пауза кончилась — поиски сайта просрочены разом, а залп с адреса, который только что оштрафовали,
+    приносит новую блокировку (01.12.2026: 9 поисков Авито за 46 минут после паузы → 429 через 4 минуты)."""
+    monkeypatch.setattr("app.monitor.random.uniform", lambda a, b: b)  # весь разброс: перенос видно целиком
+    monkeypatch.setattr("app.monitor.settings.night_hours", "")
+
+    async def run():
+        db = await Db.open(str(tmp_path / "wave.sqlite"))
+        monitor = Monitor(FakeBot(), db)
+        for n in range(5):
+            await db.add_watch(1, f"https://www.avito.ru/wave{n}?s=104")
+        site = FakeSite({}, [item("a")])
+        fake_sites(monkeypatch, site)
+        monkeypatch.setattr("app.monitor.BETWEEN_SEARCHES", (0, 0))
+        await monitor._blocked("avito", "Доступ ограничен: проблема с IP")
+        monitor.bans["avito"].until = time.time() - 60  # пауза кончилась минуту назад: просрочены все пять
+        await monitor._cycle()
+        first = len(site.searched)
+        waits = sorted(round(w["next_check"] - time.time()) for w in await db.watches(1))
+        await monitor._cycle()  # сразу следующий заход к отложенным не возвращается
+        result = first, len(site.searched), waits
+        await db.close()
+        return result
+
+    first, second, waits = asyncio.run(run())
+    assert first == second == POST_PAUSE_FIRST  # не пять за один заход
+    assert min(waits) > 20 * 60  # остальные ждут обычного интервала Авито, а не висят просроченными
+
+
+def test_a_pause_that_ended_long_ago_does_not_hold_the_queue_back(tmp_path, monkeypatch):
+    """Пауза кончилась давно: очередь обычная, расхождение тут ни при чём."""
+    monkeypatch.setattr("app.monitor.random.uniform", lambda a, b: b)
+    monkeypatch.setattr("app.monitor.settings.night_hours", "")
+
+    async def run():
+        db = await Db.open(str(tmp_path / "old.sqlite"))
+        monitor = Monitor(FakeBot(), db)
+        for n in range(5):
+            await db.add_watch(1, f"https://www.avito.ru/old{n}?s=104")
+        site = FakeSite({}, [item("a")])
+        fake_sites(monkeypatch, site)
+        monkeypatch.setattr("app.monitor.BETWEEN_SEARCHES", (0, 0))
+        await monitor._blocked("avito", "Доступ ограничен: проблема с IP")
+        monitor.bans["avito"].until = time.time() - POST_PAUSE_WINDOW - 60
+        off = monitor.off_pause("avito")
+        await monitor._cycle()
+        result = off, len(site.searched)
+        await db.close()
+        return result
+
+    off, searched = asyncio.run(run())
+    assert off is False and searched == 5
+
+
+@pytest.mark.parametrize("error, expected", [
+    (RuntimeError("Page.goto: net::ERR_NETWORK_CHANGED at https://www.avito.ru/x"), True),
+    (RuntimeError("Target page, context or browser has been closed"), True),
+    (PlaywrightTimeout("cards timeout"), True),
+    (RuntimeError("баг в разборе ответа"), False),
+])
+def test_network_and_site_failures_are_a_log_line_and_bugs_keep_the_traceback(tmp_path, caplog, error, expected):
+    """Смена сети и блокировка — не баг: строки в логе хватает. Настоящий баг без трассировки не оставляем."""
+    async def run():
+        db = await Db.open(str(tmp_path / "trace.sqlite"))
+        monitor = Monitor(FakeBot(), db)
+        watch_id, _ = await db.add_watch(1, "https://www.avito.ru/x?s=104")
+        await monitor._failed(await db.watch(watch_id, 1), error)
+        watch = await db.watch(watch_id, 1)
+        await db.close()
+        return watch
+
+    with caplog.at_level(logging.DEBUG):
+        watch = asyncio.run(run())
+    records = [r for r in caplog.records if "не проверился" in r.getMessage()]
+    assert records and all(bool(r.exc_info) is not expected for r in records)
+    assert watch["fails"] == 1 and watch["next_check"] > time.time() + 20 * 60
 
 
 def test_each_site_has_its_own_interval(monkeypatch):
